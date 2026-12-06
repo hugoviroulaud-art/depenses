@@ -153,7 +153,7 @@ const QCATS=['Courses','Restos & sorties','Loisirs & sport','Charges & abonnemen
 S=S||{suivis:[{id:'q',nom:'Mon quotidien',type:'Mon quotidien',kind:'quot',cats:QCATS}],dep:[],tickets:[],cur:'q'};
 S.suivis.forEach(x=>{if(!x.cats)x.cats=x.id==='q'?QCATS:Object.keys(CATS)});
 const save=()=>{try{localStorage.setItem('mesdep',JSON.stringify(S))}catch(e){}};
-let view='suivis',sort='date',q='',fCat='',fSuivi='',per='mois';
+let stTab='graph',view='suivis',sort='date',q='',fCat='',fSuivi='',per='mois';
 const app=document.getElementById('app'),sheet=document.getElementById('sheet'),sb=document.getElementById('sheetBody');
 const sNom=id=>(S.suivis.find(s=>s.id===id)||{}).nom||'?';
 const open=h=>{sb.innerHTML=h;sheet.classList.add('open')};
@@ -179,15 +179,38 @@ function vHisto(tab){const l=filtered(),tot=l.reduce((a,d)=>a+d.prix,0);
  <div class="row" style="margin-top:8px"><input id="q" placeholder="Rechercher…" value="${esc(q)}"><select id="fc" style="width:40%"><option value="">Toutes catégories</option>${[...new Set(S.suivis.flatMap(x=>catsOf(x.id)))].map(c=>`<option ${c===fCat?'selected':''}>${esc(c)}</option>`).join('')}</select></div>`;
  if(!l.length)return h+`<div class="card muted">Aucune dépense. Appuie sur + pour scanner un ticket ou en ajouter une.</div>`;
  const g={};l.forEach(d=>{const k=sort==='date'?d.date.slice(0,7):'all';(g[k]=g[k]||[]).push(d)});
- return h+Object.entries(g).map(([k,v])=>`<div class="mh"><span>${k==='all'?'':pd(k+'-01').toLocaleDateString('fr-FR',{month:'long',year:'numeric'}).toUpperCase()}</span><span>${eur(v.reduce((a,d)=>a+d.prix,0))}</span></div><div class="card">${v.map(item).join('')}</div>`).join('')}
+ const flat=!!(q||fCat);const rows=v=>{if(flat)return v.map(item).join('');const seen=new Set();return v.map(d=>{if(d.ticket&&S.tickets.some(t=>t.id===d.ticket)){if(seen.has(d.ticket))return '';seen.add(d.ticket);return tkRow(S.tickets.find(t=>t.id===d.ticket),S.dep.filter(x=>x.ticket===d.ticket&&(!fSuivi||x.suivi===fSuivi)))}return item(d)}).join('')};
+ return h+(fSuivi?`<div class="row" style="margin-top:10px"><span class="tag" style="font-size:14px;padding:6px 10px">${esc(sNom(fSuivi))}</span><button class="pill" id="clrS">Tout voir</button></div>`:'')+Object.entries(g).map(([k,v])=>`<div class="mh"><span>${k==='all'?'':pd(k+'-01').toLocaleDateString('fr-FR',{month:'long',year:'numeric'}).toUpperCase()}</span><span>${eur(v.reduce((a,d)=>a+d.prix,0))}</span></div><div class="card">${rows(v)}</div>`).join('')}
 
 function inPer(d){const n=new Date(),x=pd(d.date);if(per==='jour')return d.date===today();if(per==='sem')return (n-x)/864e5<7;if(per==='mois')return d.date.slice(0,7)===today().slice(0,7);if(per==='annee')return x.getFullYear()===n.getFullYear();return true}
-function vStats(){const l=S.dep.filter(inPer),tot=l.reduce((a,d)=>a+d.prix,0);const by={};l.forEach(d=>by[d.cat]=(by[d.cat]||0)+d.prix);const cats=Object.entries(by).sort((a,b)=>b[1]-a[1]);
+function vConseils(){const n=new Date(),ym=d=>d.date.slice(0,7),key=(y,m)=>y+'-'+String(m+1).padStart(2,'0');
+ const cur=key(n.getFullYear(),n.getMonth()),prev=key(new Date(n.getFullYear(),n.getMonth()-1,1).getFullYear(),(n.getMonth()+11)%12);
+ const months=[...new Set(S.dep.map(ym))].filter(k=>k<cur).sort().slice(-3);const sum=l=>l.reduce((a,d)=>a+d.prix,0);
+ const dm=S.dep.filter(d=>ym(d)===cur),dp=S.dep.filter(d=>ym(d)===prev);const day=n.getDate(),nd=new Date(n.getFullYear(),n.getMonth()+1,0).getDate();
+ const proj=day?sum(dm)/day*nd:0;const base=months.length?sum(S.dep.filter(d=>months.includes(ym(d))))/months.length:proj;const target=Math.round(base*0.9/10)*10;
+ const by=l=>{const o={};l.forEach(d=>o[d.cat]=(o[d.cat]||0)+d.prix);return o};const bc=by(dm),bp=by(dp);
+ const tips=[];const top=Object.entries(bc).sort((a,b)=>b[1]-a[1]);
+ if(!S.dep.length)return `<div class="card muted">Ajoute quelques dépenses ou tickets : tes conseils personnalisés apparaîtront ici.</div>`;
+ top.slice(0,3).forEach(([c,v])=>{const p=bp[c]||0;const delta=p?Math.round((v-p)/p*100):null;tips.push([c,`${c} : ${eur(v)} ce mois-ci${delta!==null?` (${delta>0?'+':''}${delta} % vs le mois dernier)`:''}. Vise ${eur(Math.round(v*0.85))} le mois prochain, soit ${eur(Math.round(v*0.15))} d'économie.`])});
+ const resto=sum(dm.filter(d=>/resto|sortie|loisir|activit/i.test(norm(d.cat))));if(resto>0.2*sum(dm))tips.push(['Restos & sorties',`Les sorties pèsent ${Math.round(resto/sum(dm)*100)} % de ton mois. Remplacer 2 sorties par un repas maison peut économiser ~${eur(Math.round(resto*0.25))}.`]);
+ const abo=[...new Set(S.dep.filter(d=>/abonnement|charge/i.test(norm(d.cat))||/netflix|spotify|deezer|disney|prime|canal|forfait|box/i.test(d.nom)).map(d=>d.nom))];if(abo.length)tips.push(['Abonnements',`Abonnements repérés : ${abo.slice(0,5).join(', ')}. Vérifie lesquels tu utilises vraiment : en résilier un seul fait souvent 10 à 15 € par mois.`]);
+ const small=dm.filter(d=>d.prix<5);if(small.length>=8)tips.push(['Shopping',`${small.length} petits achats de moins de 5 € ce mois (${eur(sum(small))}). Ce sont eux qui font grimper le total sans qu'on s'en rende compte.`]);
+ const we=sum(dm.filter(d=>[0,6].includes(pd(d.date).getDay())));if(sum(dm)&&we/sum(dm)>0.45)tips.push(['Loisirs',`${Math.round(we/sum(dm)*100)} % de tes dépenses tombent le week-end. Prévois une enveloppe week-end fixe.`]);
+ const tk=S.tickets.filter(t=>t.date.slice(0,7)===cur);const mags={};tk.forEach(t=>mags[t.mag]=(mags[t.mag]||0)+1);const mf=Object.entries(mags).sort((a,b)=>b[1]-a[1])[0];
+ if(tk.length>=6)tips.push(['Courses',`${tk.length} passages en magasin ce mois${mf?` (dont ${mf[1]} chez ${mf[0]})`:''}. Regrouper en 1 grosse course par semaine avec une liste limite les achats impulsifs.`]);
+ const rem=S.tickets.reduce((a,t)=>a+((t.info&&t.info.remises)||[]).reduce((x,r)=>x+r.montant,0),0);if(rem<0)tips.push(['Cadeaux',`Tu as déjà économisé ${eur(-rem)} grâce aux remises et promos. Continue d'utiliser tes cartes de fidélité.`]);
+ return `<div class="hero" style="margin-top:6px;background:linear-gradient(135deg,#1dd1a1,#3aa8ff);box-shadow:0 18px 40px -16px #1dd1a199"><div class="muted" style="font-weight:700">Budget conseillé pour le mois prochain</div><div class="big">${eur(target||0)}</div><div class="sub">soit 10 % de moins que ta moyenne${months.length>1?' des '+months.length+' derniers mois':months.length?' du mois dernier':''} (${eur(base)})</div></div>
+ <div class="kpi" style="margin-top:14px"><div class="card"><div class="sub">Projection fin de mois</div><div style="font-size:22px;font-weight:800">${eur(proj)}</div></div><div class="card"><div class="sub">Mois dernier</div><div style="font-size:22px;font-weight:800">${eur(sum(dp))}</div></div></div>
+ <div class="mh"><span>PRÉCONISATIONS</span></div>${tips.map(([c,t])=>`<div class="card row" style="align-items:flex-start">${chip(c)}<div class="grow" style="font-size:15px">${esc(t)}</div></div>`).join('')||'<div class="card muted">Rien à signaler, tes dépenses sont stables. Continue comme ça !</div>'}
+ ${top.length?`<div class="card"><b>Objectifs par catégorie</b>${top.map(([c,v])=>`<div class="row" style="padding:6px 0">${chip(c,32)}<span class="grow">${esc(c)}</span><span class="sub" style="text-decoration:line-through">${eur(v)}</span><b class="amt" style="color:var(--mint)">${eur(Math.round(v*0.9))}</b></div>`).join('')}</div>`:''}
+ <p class="muted" style="text-align:center">Calculé sur ton téléphone à partir de tes dépenses.</p>`}
+function vStats(){const tabs=`<div class="pills" style="margin-bottom:4px"><button class="pill ${stTab==='graph'?'on':''}" data-st="graph">Graphiques</button><button class="pill ${stTab==='conseil'?'on':''}" data-st="conseil">Conseils pour économiser</button></div>`;
+ if(stTab==='conseil')return `<h1>Statistiques</h1>`+tabs+vConseils();const l=S.dep.filter(inPer),tot=l.reduce((a,d)=>a+d.prix,0);const by={};l.forEach(d=>by[d.cat]=(by[d.cat]||0)+d.prix);const cats=Object.entries(by).sort((a,b)=>b[1]-a[1]);
  let a0=0;const R=60,C=2*Math.PI*R;const ring=cats.map(([c,v],i)=>{const len=v/tot*C;const s=`<circle r="${R}" cx="80" cy="80" fill="none" stroke="${cc(c)}" stroke-width="20" stroke-linecap="butt" style="transition:stroke-dasharray .9s" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-a0}" transform="rotate(-90 80 80)"/>`;a0+=len;return s}).join('');
  const mag={};l.forEach(d=>{if(d.mag)mag[d.mag]=(mag[d.mag]||0)+d.prix});const top=Object.entries(mag).sort((a,b)=>b[1]-a[1])[0];const big=[...l].sort((a,b)=>b.prix-a.prix)[0];
  const wd=Array(7).fill(0);l.forEach(d=>wd[(pd(d.date).getDay()+6)%7]+=d.prix);const wm=Math.max(1,...wd);
  const ym=Array(12).fill(0),Y=new Date().getFullYear();S.dep.forEach(d=>{const x=pd(d.date);if(x.getFullYear()===Y)ym[x.getMonth()]+=d.prix});const mm=Math.max(1,...ym);
- return `<h1>Statistiques</h1><div class="pills">${[['jour','Jour'],['sem','7 jours'],['mois','Mois'],['annee','Année'],['tout','Tout']].map(([k,t])=>`<button class="pill ${per===k?'on':''}" data-per="${k}">${t}</button>`).join('')}</div>
+ return `<h1>Statistiques</h1>${tabs}<div class="pills">${[['jour','Jour'],['sem','7 jours'],['mois','Mois'],['annee','Année'],['tout','Tout']].map(([k,t])=>`<button class="pill ${per===k?'on':''}" data-per="${k}">${t}</button>`).join('')}</div>
  <div class="hero" style="margin-top:6px"><div class="muted" style="font-weight:700">Total dépensé</div><div class="big">${eur(tot)}</div><div class="sub">${l.length} dépenses · moyenne ${eur(l.length?tot/l.length:0)}</div></div>
  <div class="card"><b>Mois de ${Y}</b><div style="display:flex;gap:6px;align-items:flex-end;height:110px;margin-top:14px">${ym.map((v,i)=>`<div style="flex:1;text-align:center"><div style="height:${Math.max(3,v/mm*70)}px;background:${i===new Date().getMonth()?'linear-gradient(180deg,var(--g2),var(--g1))':'var(--acc2)'};border-radius:8px;transition:height .8s"></div><div class="sub">${'jfmamjjasond'[i]}</div></div>`).join('')}</div></div>
  <div class="card"><b>Où part l'argent</b>${cats.length?`<div><svg viewBox="0 0 160 160" width="190" height="190" style="display:block;margin:10px auto">${ring}<text x="80" y="78" text-anchor="middle" font-size="12" fill="currentColor" opacity=".6">${cats.length} catégories</text><text x="80" y="98" text-anchor="middle" font-size="17" font-weight="800" fill="currentColor">${Math.round(tot)} €</text></svg><div class="grow">${cats.map(([c,v],i)=>`<div class="row" style="padding:4px 0">${chip(c,32)}<span class="grow">${esc(c)}</span><span class="sub">${Math.round(v/tot*100)} %</span><b class="amt">${eur(v)}</b></div>`).join('')}</div></div>`:'<p class="muted">Pas encore de données sur cette période.</p>'}</div>
@@ -222,13 +245,29 @@ function addMenu(){open(`<div class="row"><b class="grow">Ajouter une dépense</
  document.getElementById('gal').onclick=()=>document.getElementById('fImg').click();
  document.getElementById('man').onclick=()=>formDep()}
 
-function parseTicket(txt){const lines=txt.split('\n').map(l=>l.trim()).filter(Boolean);const mag=(lines[0]||'').replace(/[^\p{L}\d '&-]/gu,'').trim();let date=today();
- const dm=txt.match(/(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})/);if(dm){const y=dm[3].length===2?'20'+dm[3]:dm[3];date=`${y}-${dm[2]}-${dm[1]}`}
- const items=[];for(const l of lines){if(/total|tva|cb|carte|rendu|esp[eè]ce|sous-total|montant|avoir|remise fid/i.test(l))continue;
-  const m=l.match(/^(.*?[A-Za-zÀ-ÿ].*?)\s+(-?\d+[.,]\d{2})\s*[€A-Z]?\s*$/);if(!m)continue;let nom=m[1].replace(/\s{2,}/g,' ').trim(),qte=1;
+const NOISE=/(^|[^a-z])(total|ttc|ht|tva|cb|carte|visa|mastercard|maestro|cpte|paiement|paye|regle|rendu|monnaie|espece|cheque|sous.?total|montant|net a payer|a payer|avoir|remise|reduction|promo|fidelite|avantage|cagnotte|bon d|coupon|points?|solde|economi|ticket|caisse|caissier|hote|magasin|merci|bienvenue|au revoir|siret|siren|rcs|naf|ape|tel|fax|www|http|@|adresse|transaction|autoris|terminal|contact|sans contact|debit|credit|nb ?art|articles?|qte|quantite|prix unit|eur\/kg|€\/kg|\/kg|kg ?x|taux|base|code|ref|n°|num|date|heure|vendeur|client|carte n|recu|duplicata|conserver|garantie|retour|echange)([^a-z]|$)/;
+function parseTicket(txt){const lines=txt.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+ const mag=((lines.find(l=>/[A-Za-zÀ-ÿ]{3}/.test(l))||'')).replace(/[^\p{L}\d '&-]/gu,'').trim().slice(0,40);let date=today();
+ const dm=txt.match(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})\b/);if(dm){const y=dm[3].length===2?'20'+dm[3]:dm[3];if(+dm[2]>=1&&+dm[2]<=12&&+dm[1]>=1&&+dm[1]<=31)date=`${y}-${dm[2]}-${dm[1]}`}
+ const info={adresse:[],tel:'',siret:'',paiement:'',transaction:'',remises:[],fidelite:[]};
+ lines.slice(0,10).forEach(l=>{if(l!==mag&&(/\b\d{5}\b/.test(l)||/\b(rue|av|avenue|bd|boulevard|route|rte|chemin|place|zac|zi|allee|allée|quai|impasse|centre commercial)\b/i.test(l))&&!/tel|siret/i.test(l)&&info.adresse.length<2)info.adresse.push(l)});
+ const items=[];for(const l of lines){const n=norm(l);const pr=(l.match(/-?\d{1,4}[.,]\d{2}(?!.*\d[.,]\d{2})/)||[])[0];
+  let tm;if(!info.tel&&(tm=l.match(/(?:t[eé]l|tél|phone)\D{0,4}((?:\d[\s.]?){10})/i)))info.tel=tm[1].trim();
+  if(!info.siret&&(tm=l.match(/siret\D{0,4}((?:\d\s?){14}|(?:\d\s?){9})/i)))info.siret=tm[1].trim();
+  if(!info.paiement&&/\b(cb|carte bancaire|carte|visa|mastercard|maestro|amex|sans contact|esp[eè]ces|ch[eè]que|ticket resto|titre resto|apple pay|google pay)\b/i.test(l))info.paiement=l;
+  if(!info.transaction&&(tm=l.match(/(?:transaction|trans\.?|autoris\w*|n°\s*auto|no auto|ticket n°?|n° ticket|ticket)\D{0,6}(\d[\d-]{3,})/i)))info.transaction=tm[1];
+  if(/remise|reduction|réduction|promo|bon d|coupon|offert|immediate|immédiate/i.test(l)&&pr){info.remises.push({label:l.replace(pr,'').replace(/[-€]+\s*$/,'').trim(),montant:-Math.abs(parseFloat(pr.replace(',','.')))});continue}
+  if(/fid[eé]lit|cagnotte|points?\b|avantage|solde|cumul/i.test(l)){info.fidelite.push(l);continue}
+  if(NOISE.test(n))continue;if(/\d{1,2}[:h]\d{2}/.test(l)||/\d{2}[\/.-]\d{2}[\/.-]\d{2,4}/.test(l))continue;if(/%/.test(l))continue;
+  const m=l.match(/^(.*?[A-Za-zÀ-ÿ].*?)\s+(\d{1,4}[.,]\d{2})\s*(€|eur)?\s*[A-Z0-9]?\s*$/i);if(!m)continue;
+  let nom=m[1].replace(/[€*#_=|<>]+/g,' ').replace(/\s{2,}/g,' ').trim(),qte=1;
   const qm=nom.match(/^(\d+)\s*[xX*]\s*(.*)/)||nom.match(/(.*?)\s*[xX*]\s*(\d+)$/);if(qm){if(/^\d+$/.test(qm[1])){qte=+qm[1];nom=qm[2]}else{nom=qm[1];qte=+qm[2]}}
-  const p=parseFloat(m[2].replace(',','.'));if(p>0&&nom.length>1)items.push({nom:nom[0].toUpperCase()+nom.slice(1).toLowerCase(),prix:p,qte,cat:guess(nom,catsOf(S.cur)),on:true})}
- return{mag,date,items}}
+  nom=nom.replace(/\s+\d+[.,]\d{2}$/,'').replace(/^[\d\s.,-]+/,'').trim();
+  const letters=(nom.match(/\p{L}/gu)||[]).length;if(letters<3||letters<nom.replace(/\s/g,'').length*0.5)continue;
+  const p=parseFloat(m[2].replace(',','.'));if(!(p>0&&p<1000))continue;
+  items.push({nom:nom[0].toUpperCase()+nom.slice(1).toLowerCase(),prix:p,qte,cat:guess(nom,catsOf(S.cur)),on:true})}
+ const tot=items.reduce((a,i)=>a+i.prix,0);const big=items.find(i=>items.length>2&&Math.abs(i.prix-(tot-i.prix))<0.02);if(big)items.splice(items.indexOf(big),1);
+ return{mag,date,items,info}}
 
 async function scanPdf(file){if(!file)return;if(!window.pdfjsLib){open(`<b>PDF indisponible</b><p class="muted">Le lecteur PDF a besoin d'internet la première fois.</p>`);return}
  open(`<b>Lecture du PDF…</b><p class="muted" id="pg">Ouverture</p>`);
@@ -251,7 +290,7 @@ async function scan(file){if(!file)return;open(`<b>Lecture du ticket…</b><p cl
 function reviewTicket(t,raw){const draw=()=>{open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" value="${esc(t.mag)}"></div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div>
  ${t.items.length?'':'<p class="muted">Aucun article reconnu. Essaie une photo plus nette, à plat et bien éclairée.</p>'}
  ${t.items.map((it,i)=>`<div class="it"><input type="checkbox" data-ck="${i}" ${it.on?'checked':''} style="width:24px"><div class="grow"><input data-n="${i}" value="${esc(it.nom)}"><select data-c="${i}" style="margin-top:4px">${catsOf(S.cur).map(c=>`<option ${c===it.cat?'selected':''}>${esc(c)}</option>`).join('')}</select></div><input data-p="${i}" value="${it.prix.toFixed(2).replace('.',',')}" style="width:80px" inputmode="decimal"></div>`).join('')}
- <p class="muted">Total sélectionné : <b id="ts"></b></p><button class="btn" id="ok">Ajouter ${t.items.filter(i=>i.on).length} articles</button><details><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details>`);
+ ${infoHtml(t.info)}<p class="muted">Total articles : <b id="ts"></b></p><button class="btn" id="ok">Ajouter ${t.items.filter(i=>i.on).length} articles</button><details><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details>`);
  const sum=()=>document.getElementById('ts').textContent=eur(t.items.filter(i=>i.on).reduce((a,i)=>a+i.prix,0));sum();
  sb.querySelectorAll('[data-ck]').forEach(e=>e.onchange=()=>{t.items[e.dataset.ck].on=e.checked;sum()});
  sb.querySelectorAll('[data-n]').forEach(e=>e.oninput=()=>t.items[e.dataset.n].nom=e.value);
@@ -259,7 +298,7 @@ function reviewTicket(t,raw){const draw=()=>{open(`<b>Vérifie le ticket</b><div
  sb.querySelectorAll('[data-p]').forEach(e=>e.oninput=()=>{t.items[e.dataset.p].prix=parseFloat(e.value.replace(',','.'))||0;sum()});
  document.getElementById('ok').onclick=()=>{const tid=uid(),mag=document.getElementById('tm').value.trim(),date=document.getElementById('td').value||today();const sel=t.items.filter(i=>i.on);
   sel.forEach(i=>S.dep.push({id:uid(),ts:Date.now(),nom:i.nom,prix:i.prix,qte:i.qte,date,cat:i.cat,suivi:S.cur,mag,ticket:tid}));
-  S.tickets.push({id:tid,mag,date,total:sel.reduce((a,i)=>a+i.prix,0),n:sel.length});save();close();view='histo';render()}};draw()}
+  S.tickets.push({id:tid,mag,date,total:sel.reduce((a,i)=>a+i.prix,0)+(t.info?t.info.remises.reduce((a,r)=>a+r.montant,0):0),n:sel.length,info:t.info||null,suivi:S.cur});save();close();view='histo';render()}};draw()}
 
 const TYP={
  perso:[['Mon quotidien','courses, restos, essence… rangé tout seul'],['Charges fixes','loyer, énergie, eau, impôts, assurances'],['Notre quotidien à deux','couple, avec ou sans compte commun'],['Colocation','courses communes, charges, équipement'],['Garde alternée','enfant ou animal, entre deux foyers'],['Groupe d’amis','covoiturage · sorties · parents d’élèves…'],['Aider un proche','EHPAD · aide à domicile, en fratrie'],['Local partagé','atelier · bureau · box · garage, à plusieurs']],
@@ -293,7 +332,23 @@ function catStep(s,kind){const draw=()=>{open(`<div class="row"><button class="p
  document.getElementById('ac').onsubmit=e=>{e.preventDefault();const v=e.target.c.value.trim();if(v&&!s.cats.includes(v))s.cats.push(v);draw()};
  document.getElementById('cok').onclick=()=>{if(!S.suivis.includes(s))S.suivis.push(s);S.cur=s.id;save();close();view='suivis';render()}};draw()}
 function editCats(id){const s=S.suivis.find(x=>x.id===id);s.cats=s.cats||Object.keys(CATS);catStep(s,'')}
-function tickets(){open(`<b>Tickets</b>${S.tickets.length?[...S.tickets].reverse().map(t=>`<div class="it"><div class="grow"><div class="nm">${esc(t.mag||'Ticket')}</div><div class="sub">${pd(t.date).toLocaleDateString('fr-FR')} · ${t.n} articles</div></div><div class="amt">${eur(t.total)}</div></div>`).join(''):'<p class="muted">Aucun ticket scanné pour l\'instant.</p>'}`)}
+function infoHtml(i){if(!i)return '';const r=[];
+ if(i.adresse&&i.adresse.length)r.push(['Adresse',i.adresse.map(esc).join('<br>')]);if(i.tel)r.push(['Téléphone',esc(i.tel)]);if(i.siret)r.push(['SIRET',esc(i.siret)]);
+ if(i.paiement)r.push(['Paiement',esc(i.paiement)]);if(i.transaction)r.push(['N° transaction',esc(i.transaction)]);
+ if(i.remises&&i.remises.length)r.push(['Remises & promos',i.remises.map(x=>`${esc(x.label||'Remise')} <b style="color:var(--mint)">${eur(x.montant)}</b>`).join('<br>')]);
+ if(i.fidelite&&i.fidelite.length)r.push(['Fidélité & cagnotte',i.fidelite.map(esc).join('<br>')]);
+ return r.length?`<div class="card" style="margin:12px 0"><b>Infos du ticket</b>${r.map(([k,v])=>`<div class="row" style="align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)"><span class="sub" style="width:110px;flex:none">${k}</span><span class="grow" style="font-size:14px">${v}</span></div>`).join('')}</div>`:''}
+function tkRow(t,items){const tot=items.reduce((a,d)=>a+d.prix,0)+((t.info&&t.info.remises)||[]).reduce((a,r)=>a+r.montant,0);const dt=pd(t.date);const cats=[...new Set(items.map(d=>d.cat))].slice(0,4);
+ return `<div class="it" data-tk="${esc(t.id)}" style="cursor:pointer"><span class="ic" style="background:linear-gradient(135deg,var(--g1),var(--g2));color:#fff"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC.receipt}</svg></span>
+ <div class="grow"><div class="nm">${esc(t.mag||'Ticket')}<span class="tag">${items.length} art.</span></div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString('fr-FR',{month:'short'})} · ${cats.map(esc).join(', ')}</div></div><div class="amt">${eur(tot)}</div></div>`}
+function ticketDetail(id){const t=S.tickets.find(x=>x.id===id);if(!t)return;const items=S.dep.filter(d=>d.ticket===id);const rem=((t.info&&t.info.remises)||[]).reduce((a,r)=>a+r.montant,0);
+ open(`<div class="hero" style="margin-bottom:6px"><div class="muted" style="font-weight:700">${pd(t.date).toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'})}</div><div style="font-size:22px;font-weight:800">${esc(t.mag||'Ticket')}</div><div class="big" style="font-size:44px">${eur(items.reduce((a,d)=>a+d.prix,0)+rem)}</div><div class="sub">${items.length} articles${rem?' · '+eur(rem)+' de remises':''}</div></div>
+ ${infoHtml(t.info)}<div class="card" style="margin:12px 0"><b>Articles</b>${items.map(item).join('')||'<p class="muted">Aucun article.</p>'}</div>
+ <button class="btn alt" id="tkx" style="color:var(--warn)">Supprimer ce ticket</button><button class="btn alt" id="tkc">Fermer</button>`);
+ sb.querySelectorAll('[data-e]').forEach(e=>e.onclick=()=>formDep(S.dep.find(d=>d.id===e.dataset.e)));
+ document.getElementById('tkc').onclick=close;
+ document.getElementById('tkx').onclick=()=>{S.dep=S.dep.filter(d=>d.ticket!==id);S.tickets=S.tickets.filter(x=>x.id!==id);save();close();render()}}
+function tickets(){open(`<b>Tickets</b>${S.tickets.length?[...S.tickets].reverse().map(t=>`<div class="it" data-tk="${esc(t.id)}" style="cursor:pointer"><div class="grow"><div class="nm">${esc(t.mag||'Ticket')}</div><div class="sub">${pd(t.date).toLocaleDateString('fr-FR')} · ${t.n} articles</div></div><div class="amt">${eur(t.total)}</div></div>`).join(''):'<p class="muted">Aucun ticket scanné pour l\'instant.</p>'}`);sb.querySelectorAll('[data-tk]').forEach(e=>e.onclick=()=>ticketDetail(e.dataset.tk))}
 
 document.querySelectorAll('nav [data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});
 document.getElementById('plus').onclick=addMenu;
@@ -306,8 +361,8 @@ function manage(id){open(`<b style="font-size:20px">${esc(sNom(id))}</b><button 
 function delSuivi(id){const n=S.dep.filter(d=>d.suivi===id).length;open(`<b style="font-size:20px">Supprimer « ${esc(sNom(id))} » ?</b><p class="muted">Ce suivi et ses ${n} dépense${n>1?'s':''} seront effacés définitivement de cet appareil. Pense à exporter une sauvegarde avant si besoin.</p><button class="btn" id="dok" style="background:var(--warn)">Oui, supprimer</button><button class="btn alt" id="dno">Annuler</button>`);
  document.getElementById('dno').onclick=close;document.getElementById('dok').onclick=()=>{S.suivis=S.suivis.filter(s=>s.id!==id);S.dep=S.dep.filter(d=>d.suivi!==id);const ids=new Set(S.dep.map(d=>d.ticket));S.tickets=S.tickets.filter(t=>ids.has(t.id));
   if(!S.suivis.length)S.suivis.push({id:uid(),nom:'Mon quotidien',type:'Mon quotidien',kind:'quot',cats:[...QCATS]});if(!S.suivis.some(s=>s.id===S.cur))S.cur=S.suivis[0].id;if(fSuivi===id)fSuivi='';save();close();render()}}
-app.addEventListener('click',e=>{const t=e.target.closest('button,[data-e],[data-s]');if(!t)return;
- if(t.dataset.m){manage(t.dataset.m);return}if(t.dataset.del){delSuivi(t.dataset.del);return}
+app.addEventListener('click',e=>{const t=e.target.closest('button,[data-e],[data-s],[data-tk]');if(!t)return;
+ if(t.dataset.st){stTab=t.dataset.st;render();return}if(t.dataset.m){manage(t.dataset.m);return}if(t.dataset.tk){ticketDetail(t.dataset.tk);return}if(t.id==='clrS'){fSuivi='';render();return}if(t.dataset.del){delSuivi(t.dataset.del);return}
  if(t.dataset.sort){sort=t.dataset.sort;render()}else if(t.dataset.per){per=t.dataset.per;render()}
  else if(t.dataset.e)formDep(S.dep.find(d=>d.id===t.dataset.e));
  else if(t.dataset.s){fSuivi=t.dataset.s;view='histo';render()}
