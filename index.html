@@ -103,9 +103,39 @@ matériel:['ordinateur','matériel','materiel','câble','cable','disque'],matér
 artisan:['devis','facture','main d','artisan','plombier','électricien'],billet:['billet','vol','avion','sncf','train'],activité:['visite','musée','musee','ski','forfait','location']};
 const norm=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const kwOf=c=>{const n=norm(c);let k=[];for(const[r,w]of Object.entries(KW))if(n.includes(norm(r)))k=k.concat(w);return k};
+const IC={cart:'<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/>',
+fork:'<path d="M7 2v9M4 2v5a3 3 0 0 0 6 0V2M7 11v11M17 2c-2 2-3 5-3 8h3v12"/>',
+ball:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+receipt:'<path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+car:'<path d="M5 17h14v-5l-2-5H7l-2 5z"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/><path d="M5 12h14"/>',
+shirt:'<path d="M8 3 3 6l2 5 3-1v11h8V10l3 1 2-5-5-3a4 4 0 0 1-8 0z"/>',
+gift:'<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8M12 8v13M12 8S10 3 7.5 4 8 8 12 8zM12 8s2-5 4.5-4S16 8 12 8z"/>',
+baby:'<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M9.5 15a3.5 3.5 0 0 0 5 0M12 3a2 2 0 0 0 2 2"/>',
+paw:'<circle cx="6" cy="10" r="2"/><circle cx="10" cy="5" r="2"/><circle cx="14" cy="5" r="2"/><circle cx="18" cy="10" r="2"/><path d="M8 18c0-3 2-6 4-6s4 3 4 6a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2z"/>',
+heart:'<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 12 5a5.5 5.5 0 0 0-10 3.5c0 2.3 1.5 4 3 5.5l7 7z"/><path d="M3.5 12h4l1.5-3 3 6 1.5-3h7"/>',
+scissors:'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M8.1 15.9 20 4"/>',
+bank:'<path d="M3 21h18M5 18V10M9 18V10M15 18V10M19 18V10M2 10l10-6 10 6z"/>',
+home:'<path d="M3 11 12 3l9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
+bolt:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+wifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 20h.01"/>',
+shield:'<path d="M12 2 4 5v6c0 5 3.5 9 8 11 4.5-2 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/>',
+repeat:'<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
+ticket:'<path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4z"/><path d="M13 5v14"/>',
+bed:'<path d="M2 20V6M2 16h20v4M22 16v-4a3 3 0 0 0-3-3H10v7M6 12a2 2 0 1 0 0-.01"/>',
+cap:'<path d="M22 10 12 5 2 10l10 5z"/><path d="M6 12v5c3 2 9 2 12 0v-5M22 10v6"/>',
+tool:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/>',
+box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+plane:'<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+laptop:'<rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 20h20"/>',
+party:'<path d="M5.8 11.3 2 22l10.7-3.8M4 3h.01M22 8h.01M15 2h.01M22 20h.01M22 2l-2.2.7a2 2 0 0 0-1.3 2.5 2 2 0 0 1-1.3 2.5L15 8.4M9 7.9 10 2M16 15l5-1M11 13l2 2"/><path d="M5.8 11.3l6.9 6.9"/>',
+users:'<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/>',
+megaphone:'<path d="m3 11 15-6v14L3 13z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+tag:'<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1"/>'};
+const ICR=[['voiture|transport|deplacement|billet','car'],['courses|achat',''+'cart'],['resto|repas|traiteur|cantine','fork'],['loisir|sport|activit|cours','ball'],['impot|taxe|frais de gestion|commission|frais','bank'],['abonnement|logiciel','repeat'],['charge|facture','receipt'],['shopping|vetement|tenue','shirt'],['cadeau|cagnotte|souvenir','gift'],['enfant|garde','baby'],['animau','paw'],['sante|pharma','heart'],['beaute|soin|coiff','scissors'],['logement|loyer|lieu|maison','home'],['energ|eau','bolt'],['telephone|internet','wifi'],['assurance','shield'],['sortie|evenement','ticket'],['heberg|ehpad|linge','bed'],['ecole|fourniture','cap'],['equipement|entretien|travaux|outil|materiau|artisan|menage|aide','tool'],['consommable|materiel','box'],['voyage','plane'],['communication','megaphone'],['decoration|prestataire','party'],['service|demarche','users']];
+const icon=c=>{const n=norm(c||'');const r=ICR.find(([k])=>k.split('|').some(w=>n.includes(w)));return IC[r?r[1]:'tag']};
 const COL=['#ff5a5f','#1dd1a1','#3aa8ff','#ffb020','#a35bff','#ff7ac6','#00c2d1','#7bd148','#ff8a3d','#5b6cff','#e84393','#20bf6b'];
 const cc=c=>{const all=[...new Set(S.suivis.flatMap(x=>x.cats||[]))];let i=all.indexOf(c);if(i<0){i=0;for(const ch of c)i=(i*31+ch.charCodeAt(0))>>>0}return COL[i%COL.length]};
-const chip=(c,sz)=>`<span class="ic" style="background:${cc(c)}22;color:${cc(c)}${sz?';width:'+sz+'px;height:'+sz+'px;font-size:'+(sz/2.6)+'px':''}">${esc((c||'?')[0].toUpperCase())}</span>`;
+const chip=(c,sz)=>`<span class="ic" style="background:${cc(c)}22;color:${cc(c)}${sz?';width:'+sz+'px;height:'+sz+'px;font-size:'+(sz/2.6)+'px':''}"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icon(c)}</svg></span>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eur=n=>n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -132,7 +162,7 @@ function spark(list,days){const t=new Date();const arr=Array(days).fill(0);list.
 function vSuivis(){const m=mois(),tot=m.reduce((a,d)=>a+d.prix,0);const nd=new Date(new Date().getFullYear(),new Date().getMonth()+1,0).getDate();
  return `<h1>Mes dépenses</h1><div class="hero"><div class="muted" style="font-weight:700">Ce mois-ci · ${new Date().toLocaleDateString('fr-FR',{month:'long'})}</div><div class="big">${eur(tot)}</div><div class="sub">${m.length} dépenses</div>${spark(m,nd)}<div class="row sub"><span>1</span><span class="grow"></span><span>${nd}</span></div></div>
  ${[['quot','Au quotidien'],['projet','Projets']].map(([k,t])=>{const ss=S.suivis.filter(s=>(s.kind||'quot')===k);if(!ss.length)return '';return `<div class="mh"><span>${t.toUpperCase()}</span></div>`+ss.map(s=>{const all=S.dep.filter(d=>d.suivi===s.id),l=k==='projet'?all:m.filter(d=>d.suivi===s.id),v=l.reduce((a,d)=>a+d.prix,0);
-  return `<div class="card" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="grow"><div class="nm">${esc(s.nom)}</div><div class="sub">${esc(s.type||'Suivi')} · ${all.length} dépenses${s.fin?' · fin '+pd(s.fin).toLocaleDateString('fr-FR'):''}</div></div><div class="amt">${eur(v)}</div></div>${s.budget?`<div style="background:var(--acc2);border-radius:5px;margin-top:10px"><div class="bar" style="width:${Math.min(100,v/s.budget*100)}%;${v>s.budget?'background:var(--warn)':''}"></div></div><div class="sub" style="margin-top:4px">${eur(v)} sur ${eur(s.budget)} · ${v>s.budget?'dépassé de '+eur(v-s.budget):'reste '+eur(s.budget-v)}</div>`:''}</div>`}).join('')}).join('')}
+  return `<div class="card" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="grow"><div class="nm">${esc(s.nom)}</div><div class="sub">${esc(s.type||'Suivi')} · ${all.length} dépenses${s.fin?' · fin '+pd(s.fin).toLocaleDateString('fr-FR'):''}</div></div><div class="amt">${eur(v)}</div><button class="pill" data-m="${esc(s.id)}" aria-label="Gérer" style="min-width:44px;padding:8px 12px">⋯</button></div>${s.budget?`<div style="background:var(--acc2);border-radius:5px;margin-top:10px"><div class="bar" style="width:${Math.min(100,v/s.budget*100)}%;${v>s.budget?'background:var(--warn)':''}"></div></div><div class="sub" style="margin-top:4px">${eur(v)} sur ${eur(s.budget)} · ${v>s.budget?'dépassé de '+eur(v-s.budget):'reste '+eur(s.budget-v)}</div>`:''}</div>`}).join('')}).join('')}
  <button class="btn alt" id="newS">+ Nouveau suivi</button>`}
 
 function filtered(){let l=S.dep.filter(d=>(!fCat||d.cat===fCat)&&(!fSuivi||d.suivi===fSuivi)&&(!q||(d.nom+' '+(d.mag||'')).toLowerCase().includes(q.toLowerCase())));
@@ -155,14 +185,14 @@ function vStats(){const l=S.dep.filter(inPer),tot=l.reduce((a,d)=>a+d.prix,0);co
  return `<h1>Statistiques</h1><div class="pills">${[['jour','Jour'],['sem','7 jours'],['mois','Mois'],['annee','Année'],['tout','Tout']].map(([k,t])=>`<button class="pill ${per===k?'on':''}" data-per="${k}">${t}</button>`).join('')}</div>
  <div class="hero" style="margin-top:6px"><div class="muted" style="font-weight:700">Total dépensé</div><div class="big">${eur(tot)}</div><div class="sub">${l.length} dépenses · moyenne ${eur(l.length?tot/l.length:0)}</div></div>
  <div class="card"><b>Mois de ${Y}</b><div style="display:flex;gap:6px;align-items:flex-end;height:110px;margin-top:14px">${ym.map((v,i)=>`<div style="flex:1;text-align:center"><div style="height:${Math.max(3,v/mm*70)}px;background:${i===new Date().getMonth()?'linear-gradient(180deg,var(--g2),var(--g1))':'var(--acc2)'};border-radius:8px;transition:height .8s"></div><div class="sub">${'jfmamjjasond'[i]}</div></div>`).join('')}</div></div>
- <div class="card"><b>Où part l'argent</b>${cats.length?`<div><svg viewBox="0 0 160 160" width="190" height="190" style="display:block;margin:10px auto">${ring}<text x="80" y="78" text-anchor="middle" font-size="12" fill="currentColor" opacity=".6">${cats.length} catégories</text><text x="80" y="98" text-anchor="middle" font-size="17" font-weight="800" fill="currentColor">${Math.round(tot)} €</text></svg><div class="grow">${cats.map(([c,v],i)=>`<div class="row" style="padding:4px 0"><span style="width:12px;height:12px;border-radius:4px;background:${cc(c)}"></span><span class="grow">${esc(c)}</span><span class="sub">${Math.round(v/tot*100)} %</span><b class="amt">${eur(v)}</b></div>`).join('')}</div></div>`:'<p class="muted">Pas encore de données sur cette période.</p>'}</div>
+ <div class="card"><b>Où part l'argent</b>${cats.length?`<div><svg viewBox="0 0 160 160" width="190" height="190" style="display:block;margin:10px auto">${ring}<text x="80" y="78" text-anchor="middle" font-size="12" fill="currentColor" opacity=".6">${cats.length} catégories</text><text x="80" y="98" text-anchor="middle" font-size="17" font-weight="800" fill="currentColor">${Math.round(tot)} €</text></svg><div class="grow">${cats.map(([c,v],i)=>`<div class="row" style="padding:4px 0">${chip(c,32)}<span class="grow">${esc(c)}</span><span class="sub">${Math.round(v/tot*100)} %</span><b class="amt">${eur(v)}</b></div>`).join('')}</div></div>`:'<p class="muted">Pas encore de données sur cette période.</p>'}</div>
  ${big?`<div class="card row"><div class="grow"><div class="muted">Plus grosse dépense</div><b>${esc(big.nom)}</b></div><div class="amt">${eur(big.prix)}</div></div>`:''}
  ${top?`<div class="card row"><div class="grow"><div class="muted">Magasin principal</div><b>${esc(top[0])}</b></div><div class="amt">${eur(top[1])}</div></div>`:''}
  <div class="card"><b>Par jour de la semaine</b>${['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'].map((j,i)=>`<div class="row" style="padding:4px 0"><span style="width:36px" class="sub">${j}</span><div class="grow" style="background:var(--acc2);border-radius:6px"><div class="bar" style="width:${wd[i]/wm*100}%;background:linear-gradient(90deg,var(--mint),var(--sky))"></div></div><span class="sub" style="width:76px;text-align:right">${eur(wd[i])}</span></div>`).join('')}</div>`}
 
 function vReglages(){return `<h1>Réglages</h1><div class="card"><b>Données</b><p class="muted">Tout est stocké dans ce navigateur, sur cet appareil. Exporte régulièrement pour garder une sauvegarde.</p>
  <button class="btn" id="exJ">Exporter (JSON)</button><button class="btn alt" id="exC">Exporter (CSV)</button><button class="btn alt" id="imJ">Importer une sauvegarde</button><button class="btn alt" id="rz" style="color:var(--warn)">Tout effacer</button></div>
- <div class="card"><b>Suivis</b>${S.suivis.map(s=>`<div class="it"><span class="grow">${esc(s.nom)}</span><button class="pill" data-ren="${esc(s.id)}">Renommer</button><button class="pill" data-cat="${esc(s.id)}">Catégories</button></div>`).join('')}</div>`}
+ <div class="card"><b>Suivis</b>${S.suivis.map(s=>`<div class="it"><span class="grow">${esc(s.nom)}</span><button class="pill" data-ren="${esc(s.id)}">Renommer</button><button class="pill" data-cat="${esc(s.id)}">Catégories</button><button class="pill" data-del="${esc(s.id)}" style="color:var(--warn)">Supprimer</button></div>`).join('')}</div>`}
 
 function render(){app.innerHTML={suivis:vSuivis,histo:vHisto,stats:vStats,reglages:vReglages}[view]();document.querySelectorAll('nav [data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===view))}
 function dl(name,txt,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click()}
@@ -251,7 +281,7 @@ function nameIt(kind,type,keep){const pj=kind==='projet';open(`<div class="row">
  document.getElementById('wb').onclick=()=>wiz(kind);
  document.getElementById('fs').onsubmit=ev=>{ev.preventDefault();const f=ev.target;const s={id:uid(),nom:f.n.value.trim(),type,kind:pj?'projet':'quot',budget:pj?parseFloat((f.b.value||'').replace(',','.'))||0:0,fin:pj?f.f.value:'',cats:[...(DC[type]||Object.keys(CATS))]};catStep(s,kind)}}
 function catStep(s,kind){const draw=()=>{open(`<div class="row"><button class="pill" id="cb">‹ Retour</button><b class="grow">Catégories</b></div><h2 style="font-size:28px;margin:16px 0 4px">Tes catégories</h2><p class="muted">Tes tickets s'y rangeront automatiquement. Tu pourras modifier la liste plus tard dans Réglages.</p>
- <div class="mh"><span>${s.cats.length} CATÉGORIES</span></div>${s.cats.map((c,i)=>`<div class="card row" style="margin:8px 0"><span class="ic" style="background:${COL[i%COL.length]}22;color:${COL[i%COL.length]}">${esc(c[0])}</span><b class="grow">${esc(c)}</b><button class="pill" data-x="${i}" aria-label="Retirer">✕</button></div>`).join('')}
+ <div class="mh"><span>${s.cats.length} CATÉGORIES</span></div>${s.cats.map((c,i)=>`<div class="card row" style="margin:8px 0">${chip(c)}<b class="grow">${esc(c)}</b><button class="pill" data-x="${i}" aria-label="Retirer">✕</button></div>`).join('')}
  <form id="ac" class="row"><input name="c" placeholder="Ajouter une catégorie"><button class="pill">Ajouter</button></form><button class="btn" id="cok" ${s.cats.length?'':'disabled'}>${kind?'Créer le suivi':'Enregistrer'}</button>`);
  document.getElementById('cb').onclick=()=>kind?nameIt(kind,s.type):close();
  sb.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{s.cats.splice(+b.dataset.x,1);draw()});
@@ -265,7 +295,14 @@ document.getElementById('plus').onclick=addMenu;
 ['fImg','fCam'].forEach(id=>document.getElementById(id).onchange=e=>{scan(e.target.files[0]);e.target.value=''});
 document.getElementById('fPdf').onchange=e=>{scanPdf(e.target.files[0]);e.target.value=''};
 document.getElementById('fJson').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const o=JSON.parse(t);if(o.dep&&o.suivis){S=o;save();render()}}catch(x){}})};
+function manage(id){open(`<b style="font-size:20px">${esc(sNom(id))}</b><button class="btn alt" id="mr">Renommer</button><button class="btn alt" id="mc">Modifier les catégories</button><button class="btn alt" id="md" style="color:var(--warn)">Supprimer ce suivi</button>`);
+ document.getElementById('mr').onclick=()=>{open(`<b>Renommer</b><form id="fr"><input name="n" value="${esc(sNom(id))}"><button class="btn">OK</button></form>`);document.getElementById('fr').onsubmit=ev=>{ev.preventDefault();S.suivis.find(s=>s.id===id).nom=ev.target.n.value.trim()||sNom(id);save();close();render()}};
+ document.getElementById('mc').onclick=()=>editCats(id);document.getElementById('md').onclick=()=>delSuivi(id)}
+function delSuivi(id){const n=S.dep.filter(d=>d.suivi===id).length;open(`<b style="font-size:20px">Supprimer « ${esc(sNom(id))} » ?</b><p class="muted">Ce suivi et ses ${n} dépense${n>1?'s':''} seront effacés définitivement de cet appareil. Pense à exporter une sauvegarde avant si besoin.</p><button class="btn" id="dok" style="background:var(--warn)">Oui, supprimer</button><button class="btn alt" id="dno">Annuler</button>`);
+ document.getElementById('dno').onclick=close;document.getElementById('dok').onclick=()=>{S.suivis=S.suivis.filter(s=>s.id!==id);S.dep=S.dep.filter(d=>d.suivi!==id);const ids=new Set(S.dep.map(d=>d.ticket));S.tickets=S.tickets.filter(t=>ids.has(t.id));
+  if(!S.suivis.length)S.suivis.push({id:uid(),nom:'Mon quotidien',type:'Mon quotidien',kind:'quot',cats:[...QCATS]});if(!S.suivis.some(s=>s.id===S.cur))S.cur=S.suivis[0].id;if(fSuivi===id)fSuivi='';save();close();render()}}
 app.addEventListener('click',e=>{const t=e.target.closest('button,[data-e],[data-s]');if(!t)return;
+ if(t.dataset.m){manage(t.dataset.m);return}if(t.dataset.del){delSuivi(t.dataset.del);return}
  if(t.dataset.sort){sort=t.dataset.sort;render()}else if(t.dataset.per){per=t.dataset.per;render()}
  else if(t.dataset.e)formDep(S.dep.find(d=>d.id===t.dataset.e));
  else if(t.dataset.s){fSuivi=t.dataset.s;view='histo';render()}
