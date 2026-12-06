@@ -263,6 +263,11 @@ function findStore(txt,lines){const fix=x=>norm(x).replace(/[1|!]/g,'i').replace
  const first=lines.slice(0,6).find(l=>{const n=norm(l);return /[a-z]{3}/i.test(l)&&!/ticket|bienvenue|caisse|facture|date|tel|siret|\d{5}|rue|avenue/.test(n)});return (first||'').replace(/[^\p{L}\d '&-]/gu,'').trim().slice(0,40)}
 const PRICE={[Symbol.match](l){const re=/(-?\d{1,4})\s?[.,]\s?(\d{2})(?!\d)/g;let m,last=null;while(m=re.exec(l))last=m;if(!last)return null;const tail=l.slice(last.index+last[0].length);if(tail.replace(/€|eur|[\s*#]|\b[a-z]{1,2}\b|\b\d{1,2}\b/gi,'').length>3)return null;return last}};
 const SKIP=/(sous.?total|\btotal\b|\bttc\b|\bht\b|\btva\b|net a payer|a payer|montant|\bcb\b|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|rendu|monnaie|paiement|\bpaye|regle|\bdu\b ?:|avoir|fidelit|cagnotte|\bpoints?\b|solde|cumul|avantage|merci|bienvenue|au revoir|siret|siren|\brcs\b|\btel\b|telephone|fax|www|http|transaction|autoris|terminal|n° ?ticket|ticket n|caisse|caissier|hote|nb ?art|nombre d.?articles|\barticles?\b ?:?\s*\d|taux|\bbase\b|a conserver|duplicata|garantie|echange|retour)/;
+const JUNK=/\b(code|codes|barre|barres|ean|gtin|information|informations|info|infos|mention|legal|tva|taux|montant|total|ttc|ht|conserver|rembourse\w*|garantie|client|cliente|carte|fidelite|points?|avantages?|economis\w*|merci|www|http|tel|telephone|siret|siren|rcs|capital|naf|ape|sas|snc|sarl|ticket|caisse|caissier|ref|reference|articles?|nombre|qte|quantite|unitaire|offre|offert|vente|retour|echange|horaires?|ouvert|magasin|date|heure|tpe|terminal|contact|cb|visa|mastercard|solde|rendu|monnaie|paiement|paye|regle|transaction|autorisation|numero|n°|identifiant|commande|facture|duplicata|copie|signature|debit|credit|euros?|devise|scan|scanne|operation|cumul|bon|bons|coupon|remise|lot|promo|reduction)\b/;
+const FUNC=/\b(pour|vous|votre|vos|nous|notre|avec|sur|par|dans|est|sont|que|qui|une|aux|cette|ce|ces|il|elle|sera|seront|peut|doit|plus|moins|jusqu|selon|si|ou)\b/g;
+function isProduct(nm){const n=norm(nm);const letters=(nm.match(/\p{L}/gu)||[]).length;const chars=nm.replace(/\s/g,'').length;
+ if(letters<3||letters<chars*0.55)return false;if(/\d{6,}/.test(nm.replace(/\s/g,'')))return false;if(JUNK.test(n))return false;
+ if((n.match(FUNC)||[]).length>=2)return false;if(nm.trim().split(/\s+/).length>7)return false;if(/[:@=]/.test(nm))return false;return true}
 const toP=(a,b)=>parseFloat(a.replace(/\s/g,'')+'.'+b);
 function cleanOCR(t){return t.replace(/(\d)\s*[,.]\s*(\d{2})\b/g,'$1,$2').replace(/(\d)[oO](\d)/g,'$10$2').replace(/[€]\s*$/gm,'€').replace(/[|]/g,' ')}
 function parseTicket(txt){txt=cleanOCR(txt);const lines=txt.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(l=>l.length>1);
@@ -283,18 +288,18 @@ function parseTicket(txt){txt=cleanOCR(txt);const lines=txt.split('\n').map(l=>l
   if(/\d{1,2}[:h]\d{2}/.test(l)&&!pm)continue;
   const weight=/\d\s*[.,]?\d*\s*kg|€\s*\/\s*kg|\/kg|\bx\s*\d+[.,]\d{2}/i.test(l);
   let name=pm?l.slice(0,pm.index).trim():l;const letters=(name.match(/\p{L}/gu)||[]).length;
-  if(!pm){if(letters>=3&&!/\d{2}[\/.-]\d{2}[\/.-]\d{2,4}/.test(l))pend=l;continue}
+  if(!pm){pend=isProduct(l)?l:null;continue}
   if(weight&&pend||letters<2&&pend){name=pend}
   else if(letters<2)continue;
   pend=null;if(!(pr>0&&pr<2000))continue;let qte=1;
   const qm=name.match(/^(\d{1,2})\s*[xX*]\s+(.*)/)||name.match(/(.*?)\s+[xX*]\s*(\d{1,2})$/);if(qm){if(/^\d+$/.test(qm[1])){qte=+qm[1];name=qm[2]}else{name=qm[1];qte=+qm[2]}}
   name=name.replace(/\s+\d+\s*[xX*]\s*\d+[.,]\d{2}.*$/,'').replace(/\s+\d+[.,]\d{2}\s*(€|eur)?$/i,'').replace(/^[\d\s.,*#-]+/,'').replace(/[*#_=<>]+/g,' ').replace(/\s{2,}/g,' ').trim();
-  if((name.match(/\p{L}/gu)||[]).length<2)continue;
+  if(!isProduct(name))continue;
   items.push({nom:name[0].toUpperCase()+name.slice(1).toLowerCase(),prix:pr,qte,cat:guess(name,catsOf(S.cur)),on:true})}
  if(!total&&pay)total=pay;
  const sum=items.reduce((a,i)=>a+i.prix,0);const rem=info.remises.reduce((a,r)=>a+r.montant,0);
  if(items.length>2){const big=items.find(i=>Math.abs(i.prix-(sum-i.prix))<0.02);if(big){items.splice(items.indexOf(big),1);if(!total)total=big.prix}}
- if(items.length<2){const alt=[];for(const l of lines){const n=norm(l);if(/sous.?total|\btotal\b|\bttc\b|\btva\b|a payer|\bcb\b|carte|visa|espece|rendu|monnaie|fidelit|cagnotte|\bpoints?\b|remise|siret|\btel\b/.test(n))continue;const pm=l.match(PRICE);if(!pm)continue;const nm=l.slice(0,pm.index).replace(/^[\d\s.,*#-]+/,'').replace(/[*#_=<>|]+/g,' ').trim();const pr=toP(pm[1],pm[2]);if((nm.match(/\p{L}/gu)||[]).length>=2&&pr>0&&pr<2000&&!(total&&Math.abs(pr-total)<0.01&&alt.length))alt.push({nom:nm[0].toUpperCase()+nm.slice(1).toLowerCase(),prix:pr,qte:1,cat:guess(nm,catsOf(S.cur)),on:true})}if(alt.length>items.length){items.length=0;items.push(...alt)}}
+ if(items.length<2){const alt=[];for(const l of lines){const n=norm(l);if(/sous.?total|\btotal\b|\bttc\b|\btva\b|a payer|\bcb\b|carte|visa|espece|rendu|monnaie|fidelit|cagnotte|\bpoints?\b|remise|siret|\btel\b/.test(n))continue;const pm=l.match(PRICE);if(!pm)continue;const nm=l.slice(0,pm.index).replace(/^[\d\s.,*#-]+/,'').replace(/[*#_=<>|]+/g,' ').trim();const pr=toP(pm[1],pm[2]);if(isProduct(nm)&&pr>0&&pr<2000&&!(total&&Math.abs(pr-total)<0.01&&alt.length))alt.push({nom:nm[0].toUpperCase()+nm.slice(1).toLowerCase(),prix:pr,qte:1,cat:guess(nm,catsOf(S.cur)),on:true})}if(alt.length>items.length){items.length=0;items.push(...alt)}}
  if(!items.length&&total>0){const nm=mag||'Facture';items.push({nom:(/facture/i.test(txt)?'Facture ':'Achats ')+nm,prix:total,qte:1,cat:guess(txt,catsOf(S.cur)),on:true})}
  return{mag,date,items,info,total}}
 
