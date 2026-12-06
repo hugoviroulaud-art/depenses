@@ -255,7 +255,7 @@ function findStore(txt,lines){const fix=x=>norm(x).replace(/[1|!]/g,'i').replace
  const w=txt.match(/www\.([a-z0-9-]+)\./i)||txt.match(/@([a-z0-9-]+)\./i);if(w&&!/gmail|orange|free|hotmail|yahoo/i.test(w[1]))return w[1][0].toUpperCase()+w[1].slice(1);
  const so=lines.find(l=>/\b(sas|snc|sarl|sa|eurl|sasu)\b/i.test(l)&&/[A-Za-z]{3}/.test(l));if(so)return so.replace(/\b(sas|snc|sarl|sa|eurl|sasu)\b.*$/i,'').replace(/[^\p{L}\d '&-]/gu,'').trim().slice(0,40)||so.slice(0,40);
  const first=lines.slice(0,6).find(l=>{const n=norm(l);return /[a-z]{3}/i.test(l)&&!/ticket|bienvenue|caisse|facture|date|tel|siret|\d{5}|rue|avenue/.test(n)});return (first||'').replace(/[^\p{L}\d '&-]/gu,'').trim().slice(0,40)}
-const PRICE=/(-?\d{1,4})\s?[.,]\s?(\d{2})(?!\d)\s*(?:€|eur|e)?\s*[a-z0-9*]{0,2}\s*$/i;
+const PRICE={[Symbol.match](l){const re=/(-?\d{1,4})\s?[.,]\s?(\d{2})(?!\d)/g;let m,last=null;while(m=re.exec(l))last=m;if(!last)return null;const tail=l.slice(last.index+last[0].length);if(tail.replace(/€|eur|[\s*#]|\b[a-z]{1,2}\b|\b\d{1,2}\b/gi,'').length>3)return null;return last}};
 const SKIP=/(sous.?total|\btotal\b|\bttc\b|\bht\b|\btva\b|net a payer|a payer|montant|\bcb\b|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|rendu|monnaie|paiement|\bpaye|regle|\bdu\b ?:|avoir|fidelit|cagnotte|\bpoints?\b|solde|cumul|avantage|merci|bienvenue|au revoir|siret|siren|\brcs\b|\btel\b|telephone|fax|www|http|transaction|autoris|terminal|n° ?ticket|ticket n|caisse|caissier|hote|nb ?art|nombre d.?articles|\barticles?\b ?:?\s*\d|taux|\bbase\b|a conserver|duplicata|garantie|echange|retour)/;
 const toP=(a,b)=>parseFloat(a.replace(/\s/g,'')+'.'+b);
 function cleanOCR(t){return t.replace(/(\d)\s*[,.]\s*(\d{2})\b/g,'$1,$2').replace(/(\d)[oO](\d)/g,'$10$2').replace(/[€]\s*$/gm,'€').replace(/[|]/g,' ')}
@@ -270,8 +270,8 @@ function parseTicket(txt){txt=cleanOCR(txt);const lines=txt.split('\n').map(l=>l
   if(!info.siret&&(tm=l.match(/siret\D{0,4}((?:\d\s?){14}|(?:\d\s?){9})/i)))info.siret=tm[1].trim();
   if(!info.transaction&&(tm=l.match(/(?:transaction|trans\.?|autoris\w*|n°\s*auto|ticket n°?|n° ticket)\D{0,6}(\d[\d-]{3,})/i)))info.transaction=tm[1];
   if(/(net a payer|total ttc|total a payer|a payer|montant ttc|montant total|total facture|a regler|\btotal\b)/.test(n)&&!/sous.?total|\bht\b|tva|nb|article|remise|economi|fidel/.test(n)&&pr>0){total=Math.max(total,pr);pend=null;continue}
-  if(/\b(cb|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|ticket resto|titre resto|apple pay|google pay)\b/.test(n)){if(!info.paiement)info.paiement=l.replace(PRICE,'').trim()||l;if(pr>0)pay=Math.max(pay,pr);pend=null;continue}
-  if(/remise|reduction|promo|bon d|coupon|offert|immediat/.test(n)&&pr){info.remises.push({label:l.replace(PRICE,'').replace(/[-€]+\s*$/,'').trim(),montant:-Math.abs(pr)});pend=null;continue}
+  if(/\b(cb|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|ticket resto|titre resto|apple pay|google pay)\b/.test(n)){if(!info.paiement)info.paiement=l.replace(/-?\d{1,4}\s?[.,]\s?\d{2}(?!\d).*$/,'').trim()||l;if(pr>0)pay=Math.max(pay,pr);pend=null;continue}
+  if(/remise|reduction|promo|bon d|coupon|offert|immediat/.test(n)&&pr){info.remises.push({label:l.replace(/-?\d{1,4}\s?[.,]\s?\d{2}(?!\d).*$/,'').replace(/[-€]+\s*$/,'').trim(),montant:-Math.abs(pr)});pend=null;continue}
   if(/fidelit|cagnotte|\bpoints?\b|avantage|cumul/.test(n)){info.fidelite.push(l);pend=null;continue}
   if(SKIP.test(n)){pend=null;continue}
   if(/\d{1,2}[:h]\d{2}/.test(l)&&!pm)continue;
@@ -288,6 +288,7 @@ function parseTicket(txt){txt=cleanOCR(txt);const lines=txt.split('\n').map(l=>l
  if(!total&&pay)total=pay;
  const sum=items.reduce((a,i)=>a+i.prix,0);const rem=info.remises.reduce((a,r)=>a+r.montant,0);
  if(items.length>2){const big=items.find(i=>Math.abs(i.prix-(sum-i.prix))<0.02);if(big){items.splice(items.indexOf(big),1);if(!total)total=big.prix}}
+ if(items.length<2){const alt=[];for(const l of lines){const n=norm(l);if(/sous.?total|\btotal\b|\bttc\b|\btva\b|a payer|\bcb\b|carte|visa|espece|rendu|monnaie|fidelit|cagnotte|\bpoints?\b|remise|siret|\btel\b/.test(n))continue;const pm=l.match(PRICE);if(!pm)continue;const nm=l.slice(0,pm.index).replace(/^[\d\s.,*#-]+/,'').replace(/[*#_=<>|]+/g,' ').trim();const pr=toP(pm[1],pm[2]);if((nm.match(/\p{L}/gu)||[]).length>=2&&pr>0&&pr<2000&&!(total&&Math.abs(pr-total)<0.01&&alt.length))alt.push({nom:nm[0].toUpperCase()+nm.slice(1).toLowerCase(),prix:pr,qte:1,cat:guess(nm,catsOf(S.cur)),on:true})}if(alt.length>items.length){items.length=0;items.push(...alt)}}
  if(!items.length&&total>0){const nm=mag||'Facture';items.push({nom:(/facture/i.test(txt)?'Facture ':'Achats ')+nm,prix:total,qte:1,cat:guess(txt,catsOf(S.cur)),on:true})}
  return{mag,date,items,info,total}}
 
@@ -462,6 +463,9 @@ function recForm(){const c0=catsOf(S.cur);open(`<b style="font-size:20px">Dépen
  f.onsubmit=e=>{e.preventDefault();S.rec.push({id:uid(),kind:'dep',nom:f.nom.value.trim(),prix:parseFloat(f.m.value.replace(',','.'))||0,jour:Math.min(31,Math.max(1,+f.j.value||1)),suivi:f.s.value,cat:f.c.value,start:f.st.value||today().slice(0,7),done:[]});applyRec();save();close();render()}}
 applyRec();
 render();
+{let okS=false;try{localStorage.setItem('__t','1');okS=localStorage.getItem('__t')==='1';localStorage.removeItem('__t')}catch(e){}
+ if(!okS)setTimeout(()=>toast('Attention : ce navigateur ne garde pas les données (navigation privée ou cookies bloqués). Tes dépenses seront perdues en fermant.','#ff3b5c'),800);
+ else if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});}
 }
 </script>
 </body>
