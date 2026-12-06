@@ -74,7 +74,7 @@ input:focus,select:focus{outline:0;border-color:var(--acc)}
  <button data-v="reglages">Réglages</button>
 </nav>
 <div class="sheet" id="sheet"><div id="sheetBody"></div></div>
-<input type="file" id="fImg" accept="image/*" hidden>
+<input type="file" id="fImg" accept="image/*,.heic,.heif,application/pdf" hidden>
 <input type="file" id="fCam" accept="image/*" capture="environment" hidden>
 <input type="file" id="fPdf" accept="application/pdf,.pdf" hidden>
 <input type="file" id="fJson" accept=".json" hidden>
@@ -255,31 +255,41 @@ function findStore(txt,lines){const fix=x=>norm(x).replace(/[1|!]/g,'i').replace
  const w=txt.match(/www\.([a-z0-9-]+)\./i)||txt.match(/@([a-z0-9-]+)\./i);if(w&&!/gmail|orange|free|hotmail|yahoo/i.test(w[1]))return w[1][0].toUpperCase()+w[1].slice(1);
  const so=lines.find(l=>/\b(sas|snc|sarl|sa|eurl|sasu)\b/i.test(l)&&/[A-Za-z]{3}/.test(l));if(so)return so.replace(/\b(sas|snc|sarl|sa|eurl|sasu)\b.*$/i,'').replace(/[^\p{L}\d '&-]/gu,'').trim().slice(0,40)||so.slice(0,40);
  const first=lines.slice(0,6).find(l=>{const n=norm(l);return /[a-z]{3}/i.test(l)&&!/ticket|bienvenue|caisse|facture|date|tel|siret|\d{5}|rue|avenue/.test(n)});return (first||'').replace(/[^\p{L}\d '&-]/gu,'').trim().slice(0,40)}
-const NOISE=/(^|[^a-z])(total|ttc|ht|tva|cb|carte|visa|mastercard|maestro|cpte|paiement|paye|regle|rendu|monnaie|espece|cheque|sous.?total|montant|net a payer|a payer|avoir|remise|reduction|promo|fidelite|avantage|cagnotte|bon d|coupon|points?|solde|economi|ticket|caisse|caissier|hote|magasin|merci|bienvenue|au revoir|siret|siren|rcs|naf|ape|tel|fax|www|http|@|adresse|transaction|autoris|terminal|contact|sans contact|debit|credit|nb ?art|articles?|qte|quantite|prix unit|eur\/kg|€\/kg|\/kg|kg ?x|taux|base|code|ref|n°|num|date|heure|vendeur|client|carte n|recu|duplicata|conserver|garantie|retour|echange)([^a-z]|$)/;
-function parseTicket(txt){const lines=txt.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(Boolean);
+const PRICE=/(-?\d{1,4})\s?[.,]\s?(\d{2})(?!\d)\s*(?:€|eur|e)?\s*[a-z0-9*]{0,2}\s*$/i;
+const SKIP=/(sous.?total|\btotal\b|\bttc\b|\bht\b|\btva\b|net a payer|a payer|montant|\bcb\b|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|rendu|monnaie|paiement|\bpaye|regle|\bdu\b ?:|avoir|fidelit|cagnotte|\bpoints?\b|solde|cumul|avantage|merci|bienvenue|au revoir|siret|siren|\brcs\b|\btel\b|telephone|fax|www|http|transaction|autoris|terminal|n° ?ticket|ticket n|caisse|caissier|hote|nb ?art|nombre d.?articles|\barticles?\b ?:?\s*\d|taux|\bbase\b|a conserver|duplicata|garantie|echange|retour)/;
+const toP=(a,b)=>parseFloat(a.replace(/\s/g,'')+'.'+b);
+function cleanOCR(t){return t.replace(/(\d)\s*[,.]\s*(\d{2})\b/g,'$1,$2').replace(/(\d)[oO](\d)/g,'$10$2').replace(/[€]\s*$/gm,'€').replace(/[|]/g,' ')}
+function parseTicket(txt){txt=cleanOCR(txt);const lines=txt.split('\n').map(l=>l.replace(/\s+/g,' ').trim()).filter(l=>l.length>1);
  const mag=findStore(txt,lines);let date=today();
  const dm=txt.match(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})\b/);if(dm){const y=dm[3].length===2?'20'+dm[3]:dm[3];if(+dm[2]>=1&&+dm[2]<=12&&+dm[1]>=1&&+dm[1]<=31)date=`${y}-${dm[2]}-${dm[1]}`}
  const info={adresse:[],tel:'',siret:'',paiement:'',transaction:'',remises:[],fidelite:[]};
- lines.slice(0,10).forEach(l=>{if(l!==mag&&(/\b\d{5}\b/.test(l)||/\b(rue|av|avenue|bd|boulevard|route|rte|chemin|place|zac|zi|allee|allée|quai|impasse|centre commercial)\b/i.test(l))&&!/tel|siret/i.test(l)&&info.adresse.length<2)info.adresse.push(l)});
- const items=[];for(const l of lines){const n=norm(l);const pr=(l.match(/-?\d{1,4}[.,]\d{2}(?!.*\d[.,]\d{2})/)||[])[0];
-  let tm;if(!info.tel&&(tm=l.match(/(?:t[eé]l|tél|phone)\D{0,4}((?:\d[\s.]?){10})/i)))info.tel=tm[1].trim();
+ lines.slice(0,12).forEach(l=>{if((/\b\d{5}\b/.test(l)||/\b(rue|av|avenue|bd|boulevard|route|rte|chemin|place|zac|zi|allee|allée|quai|impasse|centre commercial)\b/i.test(l))&&!/tel|siret|\d+[.,]\d{2}\s*$/i.test(l)&&info.adresse.length<2)info.adresse.push(l)});
+ const items=[];let total=0,pay=0,pend=null;
+ for(const l of lines){const n=norm(l);const pm=l.match(PRICE);const pr=pm?toP(pm[1],pm[2]):null;let tm;
+  if(!info.tel&&(tm=l.match(/(?:t[eé]l|phone)\D{0,4}((?:\d[\s.]?){10})/i)))info.tel=tm[1].trim();
   if(!info.siret&&(tm=l.match(/siret\D{0,4}((?:\d\s?){14}|(?:\d\s?){9})/i)))info.siret=tm[1].trim();
-  if(!info.paiement&&/\b(cb|carte bancaire|carte|visa|mastercard|maestro|amex|sans contact|esp[eè]ces|ch[eè]que|ticket resto|titre resto|apple pay|google pay)\b/i.test(l))info.paiement=l;
-  if(!info.transaction&&(tm=l.match(/(?:transaction|trans\.?|autoris\w*|n°\s*auto|no auto|ticket n°?|n° ticket|ticket)\D{0,6}(\d[\d-]{3,})/i)))info.transaction=tm[1];
-  if(/remise|reduction|réduction|promo|bon d|coupon|offert|immediate|immédiate/i.test(l)&&pr){info.remises.push({label:l.replace(pr,'').replace(/[-€]+\s*$/,'').trim(),montant:-Math.abs(parseFloat(pr.replace(',','.')))});continue}
-  if(/fid[eé]lit|cagnotte|points?\b|avantage|solde|cumul/i.test(l)){info.fidelite.push(l);continue}
-  if(NOISE.test(n))continue;if(/\d{1,2}[:h]\d{2}/.test(l)||/\d{2}[\/.-]\d{2}[\/.-]\d{2,4}/.test(l))continue;if(/%/.test(l))continue;
-  const m=l.match(/^(.*?[A-Za-zÀ-ÿ].*?)\s+(\d{1,4}[.,]\d{2})\s*(€|eur)?\s*[A-Z0-9]?\s*$/i);if(!m)continue;
-  let nom=m[1].replace(/[€*#_=|<>]+/g,' ').replace(/\s{2,}/g,' ').trim(),qte=1;
-  const qm=nom.match(/^(\d+)\s*[xX*]\s*(.*)/)||nom.match(/(.*?)\s*[xX*]\s*(\d+)$/);if(qm){if(/^\d+$/.test(qm[1])){qte=+qm[1];nom=qm[2]}else{nom=qm[1];qte=+qm[2]}}
-  nom=nom.replace(/\s+\d+[.,]\d{2}$/,'').replace(/^[\d\s.,-]+/,'').trim();
-  const letters=(nom.match(/\p{L}/gu)||[]).length;if(letters<3||letters<nom.replace(/\s/g,'').length*0.5)continue;
-  const p=parseFloat(m[2].replace(',','.'));if(!(p>0&&p<1000))continue;
-  items.push({nom:nom[0].toUpperCase()+nom.slice(1).toLowerCase(),prix:p,qte,cat:guess(nom,catsOf(S.cur)),on:true})}
- if(!items.length){let best=0;for(const l of lines){const n=norm(l);if(/(net a payer|total ttc|montant ttc|total a payer|montant a payer|montant total|total facture|a regler|total)/.test(n)&&!/ht\b|tva|sous.?total/.test(n)){const ps=(l.match(/\d[\d\s]{0,6}[.,]\d{2}/g)||[]).map(x=>parseFloat(x.replace(/\s/g,'').replace(',','.')));if(ps.length)best=Math.max(best,...ps)}}
-  if(best>0){const nom=mag||'Facture';items.push({nom:'Facture '+nom[0].toUpperCase()+nom.slice(1).toLowerCase(),prix:best,qte:1,cat:guess(txt,catsOf(S.cur)),on:true})}}
- const tot=items.reduce((a,i)=>a+i.prix,0);const big=items.find(i=>items.length>2&&Math.abs(i.prix-(tot-i.prix))<0.02);if(big)items.splice(items.indexOf(big),1);
- return{mag,date,items,info}}
+  if(!info.transaction&&(tm=l.match(/(?:transaction|trans\.?|autoris\w*|n°\s*auto|ticket n°?|n° ticket)\D{0,6}(\d[\d-]{3,})/i)))info.transaction=tm[1];
+  if(/(net a payer|total ttc|total a payer|a payer|montant ttc|montant total|total facture|a regler|\btotal\b)/.test(n)&&!/sous.?total|\bht\b|tva|nb|article|remise|economi|fidel/.test(n)&&pr>0){total=Math.max(total,pr);pend=null;continue}
+  if(/\b(cb|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|ticket resto|titre resto|apple pay|google pay)\b/.test(n)){if(!info.paiement)info.paiement=l.replace(PRICE,'').trim()||l;if(pr>0)pay=Math.max(pay,pr);pend=null;continue}
+  if(/remise|reduction|promo|bon d|coupon|offert|immediat/.test(n)&&pr){info.remises.push({label:l.replace(PRICE,'').replace(/[-€]+\s*$/,'').trim(),montant:-Math.abs(pr)});pend=null;continue}
+  if(/fidelit|cagnotte|\bpoints?\b|avantage|cumul/.test(n)){info.fidelite.push(l);pend=null;continue}
+  if(SKIP.test(n)){pend=null;continue}
+  if(/\d{1,2}[:h]\d{2}/.test(l)&&!pm)continue;
+  const weight=/\d\s*[.,]?\d*\s*kg|€\s*\/\s*kg|\/kg|\bx\s*\d+[.,]\d{2}/i.test(l);
+  let name=pm?l.slice(0,pm.index).trim():l;const letters=(name.match(/\p{L}/gu)||[]).length;
+  if(!pm){if(letters>=3&&!/\d{2}[\/.-]\d{2}[\/.-]\d{2,4}/.test(l))pend=l;continue}
+  if(weight&&pend||letters<2&&pend){name=pend}
+  else if(letters<2)continue;
+  pend=null;if(!(pr>0&&pr<2000))continue;let qte=1;
+  const qm=name.match(/^(\d{1,2})\s*[xX*]\s+(.*)/)||name.match(/(.*?)\s+[xX*]\s*(\d{1,2})$/);if(qm){if(/^\d+$/.test(qm[1])){qte=+qm[1];name=qm[2]}else{name=qm[1];qte=+qm[2]}}
+  name=name.replace(/\s+\d+\s*[xX*]\s*\d+[.,]\d{2}.*$/,'').replace(/\s+\d+[.,]\d{2}\s*(€|eur)?$/i,'').replace(/^[\d\s.,*#-]+/,'').replace(/[*#_=<>]+/g,' ').replace(/\s{2,}/g,' ').trim();
+  if((name.match(/\p{L}/gu)||[]).length<2)continue;
+  items.push({nom:name[0].toUpperCase()+name.slice(1).toLowerCase(),prix:pr,qte,cat:guess(name,catsOf(S.cur)),on:true})}
+ if(!total&&pay)total=pay;
+ const sum=items.reduce((a,i)=>a+i.prix,0);const rem=info.remises.reduce((a,r)=>a+r.montant,0);
+ if(items.length>2){const big=items.find(i=>Math.abs(i.prix-(sum-i.prix))<0.02);if(big){items.splice(items.indexOf(big),1);if(!total)total=big.prix}}
+ if(!items.length&&total>0){const nm=mag||'Facture';items.push({nom:(/facture/i.test(txt)?'Facture ':'Achats ')+nm,prix:total,qte:1,cat:guess(txt,catsOf(S.cur)),on:true})}
+ return{mag,date,items,info,total}}
 
 async function scanPdf(file){if(!file)return;if(!window.pdfjsLib){open(`<b>PDF indisponible</b><p class="muted">Le lecteur PDF a besoin d'internet la première fois.</p>`);return}
  open(`<b>Lecture du PDF…</b><p class="muted" id="pg">Ouverture</p>`);
@@ -292,18 +302,52 @@ async function scanPdf(file){if(!file)return;if(!window.pdfjsLib){open(`<b>PDF i
   if(!window.Tesseract)throw new Error('PDF scanné : la reconnaissance de texte est indisponible hors ligne');
   let all='';for(let i=1;i<=Math.min(doc.numPages,5);i++){const pg=await doc.getPage(i);const vp=pg.getViewport({scale:2.5});const cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;
    await pg.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;const p=document.getElementById('pg');if(p)p.textContent='Reconnaissance page '+i+'…';
-   all+=(await Tesseract.recognize(cv,'fra')).data.text+'\n'}
+   enhance(cv);all+=(await Tesseract.recognize(cv,'fra',{tessedit_pageseg_mode:'4'})).data.text+'\n'}
   reviewTicket(parseTicket(all),all)}catch(e){open(`<b>Échec de la lecture</b><p class="muted">${esc(e.message||e)}</p>`)}}
-async function scan(file){if(!file)return;open(`<b>Lecture du ticket…</b><p class="muted" id="pg">Préparation (le 1er scan télécharge le modèle français, ~10 Mo)</p>`);
+function loadImg(blob){return new Promise((ok,ko)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=ko;i.src=URL.createObjectURL(blob)})}
+function loadScript(src){return new Promise((ok,ko)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=ko;document.head.appendChild(e)})}
+async function scan(file){if(!file)return;if(/pdf/i.test(file.type)||/\.pdf$/i.test(file.name))return scanPdf(file);
+ open(`<b>Ouverture de la photo…</b><p class="muted" id="pg">Un instant</p>`);
+ try{cropUI(await loadImg(file));return}catch(e){}
+ try{if(window.createImageBitmap){const bm=await createImageBitmap(file);const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;c.getContext('2d').drawImage(bm,0,0);cropUI(await loadImg(await new Promise(r=>c.toBlob(r,'image/jpeg',.92))));return}}catch(e){}
+ try{const p=document.getElementById('pg');if(p)p.textContent='Conversion de la photo iPhone (HEIC)…';
+  if(!window.heic2any)await loadScript('https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js');
+  let out=await heic2any({blob:file,toType:'image/jpeg',quality:.9});if(Array.isArray(out))out=out[0];cropUI(await loadImg(out));return}catch(e){}
+ open(`<b>Photo non lue</b><p class="muted">Le téléphone n'a pas réussi à ouvrir cette image. Essaie de la reprendre directement avec le bouton Scanner, ou fais une capture d'écran de la photo puis choisis la capture.</p>`)}
+function cropUI(img){let rot=0,box={x:.07,y:.04,w:.86,h:.92};
+ const draw=()=>{const src=rotated(img,rot);open(`<div class="row"><b class="grow" style="font-size:20px">Recadre le ticket</b><button class="pill" id="crR" aria-label="Pivoter">↻ Pivoter</button></div><p class="muted" style="margin:6px 0 10px">Fais glisser les coins pour garder seulement le ticket.</p>
+  <div id="crW" style="position:relative;touch-action:none;user-select:none;border-radius:16px;overflow:hidden;background:#000"><img id="crI" src="${src.toDataURL('image/jpeg',.85)}" style="display:block;width:100%;opacity:.55" alt="Ticket"><div id="crB" style="position:absolute;border:3px solid #ff5a5f;box-shadow:0 0 0 2000px rgba(0,0,0,.35);background:url(${src.toDataURL('image/jpeg',.85)}) no-repeat"></div>
+  ${['tl','tr','bl','br'].map(k=>`<span data-h="${k}" style="position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:#fff;border:4px solid #ff5a5f;box-shadow:0 2px 8px #0006"></span>`).join('')}</div>
+  <div class="grid3" style="grid-template-columns:1fr 2fr"><button class="btn alt" id="crA">Tout</button><button class="btn" id="crOk">Lire le ticket</button></div>`);
+  const W=document.getElementById('crW'),B=document.getElementById('crB'),I=document.getElementById('crI');
+  const lay=()=>{const w=W.clientWidth,h=W.clientHeight;Object.assign(B.style,{left:box.x*w+'px',top:box.y*h+'px',width:box.w*w+'px',height:box.h*h+'px',backgroundSize:w+'px '+h+'px',backgroundPosition:(-box.x*w)+'px '+(-box.y*h)+'px'});
+   const P={tl:[box.x,box.y],tr:[box.x+box.w,box.y],bl:[box.x,box.y+box.h],br:[box.x+box.w,box.y+box.h]};sb.querySelectorAll('[data-h]').forEach(e=>{e.style.left=P[e.dataset.h][0]*w+'px';e.style.top=P[e.dataset.h][1]*h+'px'})};
+  I.onload=lay;setTimeout(lay,50);
+  sb.querySelectorAll('[data-h]').forEach(e=>e.onpointerdown=ev=>{ev.preventDefault();e.setPointerCapture(ev.pointerId);const k=e.dataset.h;
+   e.onpointermove=m=>{const r=W.getBoundingClientRect();const fx=Math.min(1,Math.max(0,(m.clientX-r.left)/r.width)),fy=Math.min(1,Math.max(0,(m.clientY-r.top)/r.height));
+    let x1=box.x,y1=box.y,x2=box.x+box.w,y2=box.y+box.h;if(k[1]==='l')x1=Math.min(fx,x2-.08);else x2=Math.max(fx,x1+.08);if(k[0]==='t')y1=Math.min(fy,y2-.05);else y2=Math.max(fy,y1+.05);box={x:x1,y:y1,w:x2-x1,h:y2-y1};lay()};
+   e.onpointerup=()=>{e.onpointermove=null}});
+  document.getElementById('crR').onclick=()=>{rot=(rot+90)%360;draw()};
+  document.getElementById('crA').onclick=()=>{box={x:0,y:0,w:1,h:1};lay()};
+  document.getElementById('crOk').onclick=()=>{const c=document.createElement('canvas');const sx=box.x*src.width,sy=box.y*src.height,sw=box.w*src.width,sh=box.h*src.height;
+   const sc=Math.min(3,Math.max(1,1800/sw));c.width=sw*sc;c.height=sh*sc;const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(src,sx,sy,sw,sh,0,0,c.width,c.height);enhance(c);runOCR(c)}};draw()}
+function rotated(img,rot){const c=document.createElement('canvas');const sw=rot%180?img.naturalHeight:img.naturalWidth,sh=rot%180?img.naturalWidth:img.naturalHeight;const k=Math.min(1,2400/Math.max(sw,sh));c.width=sw*k;c.height=sh*k;const g=c.getContext('2d');g.translate(c.width/2,c.height/2);g.rotate(rot*Math.PI/180);const dw=img.naturalWidth*k,dh=img.naturalHeight*k;g.drawImage(img,-dw/2,-dh/2,dw,dh);return c}
+function enhance(c){const g=c.getContext('2d');const d=g.getImageData(0,0,c.width,c.height),a=d.data;const hist=new Array(256).fill(0);
+ for(let i=0;i<a.length;i+=4){const v=(a[i]*.299+a[i+1]*.587+a[i+2]*.114)|0;a[i]=v;hist[v]++}
+ const tot=a.length/4;let lo=0,hi=255,acc=0;while(acc<tot*.02&&lo<255)acc+=hist[lo++];acc=0;while(acc<tot*.02&&hi>0)acc+=hist[hi--];const span=Math.max(1,hi-lo);
+ for(let i=0;i<a.length;i+=4){let v=(a[i]-lo)*255/span;v=v<0?0:v>255?255:v;v=255*Math.pow(v/255,1.4);a[i]=a[i+1]=a[i+2]=v}g.putImageData(d,0,0)}
+async function runOCR(src){open(`<b>Lecture du ticket…</b><p class="muted" id="pg">Préparation (le 1er scan télécharge le modèle français, ~10 Mo)</p>`);
  if(!window.Tesseract){open(`<b>Scan indisponible</b><p class="muted">La reconnaissance de texte a besoin d'internet la première fois. Ajoute les articles à la main.</p>`);return}
- try{const r=await Tesseract.recognize(file,'fra',{logger:m=>{const p=document.getElementById('pg');if(p&&m.progress)p.textContent=m.status+' '+Math.round(m.progress*100)+' %'}});
+ try{const w=await Tesseract.createWorker('fra',1,{logger:m=>{const p=document.getElementById('pg');if(p&&m.progress)p.textContent=({'recognizing text':'Lecture du texte','loading language traineddata':'Chargement du modèle'}[m.status]||'Préparation')+' '+Math.round(m.progress*100)+' %'}});
+  await w.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1'});const r=await w.recognize(src);await w.terminate();
   const t=parseTicket(r.data.text);reviewTicket(t,r.data.text)}catch(e){open(`<b>Échec de la lecture</b><p class="muted">${esc(e.message||e)}</p>`)}}
 
 function reviewTicket(t,raw){const draw=()=>{open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" value="${esc(t.mag)}"></div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div>
  ${t.items.length?'':'<p class="muted">Aucun article reconnu. Essaie une photo plus nette, à plat et bien éclairée.</p>'}
  ${t.items.map((it,i)=>`<div class="it"><input type="checkbox" data-ck="${i}" ${it.on?'checked':''} style="width:24px"><div class="grow"><input data-n="${i}" value="${esc(it.nom)}"><select data-c="${i}" style="margin-top:4px">${catsOf(S.cur).map(c=>`<option ${c===it.cat?'selected':''}>${esc(c)}</option>`).join('')}</select></div><input data-p="${i}" value="${it.prix.toFixed(2).replace('.',',')}" style="width:80px" inputmode="decimal"></div>`).join('')}
- ${infoHtml(t.info)}<p class="muted">Total articles : <b id="ts"></b></p><button class="btn" id="ok">Ajouter ${t.items.filter(i=>i.on).length} articles</button><details><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details>`);
- const sum=()=>document.getElementById('ts').textContent=eur(t.items.filter(i=>i.on).reduce((a,i)=>a+i.prix,0));sum();
+ ${infoHtml(t.info)}<div class="card" style="margin:12px 0"><div class="row"><span class="grow">Total lu sur le ticket</span><b class="amt" style="font-size:20px">${t.total?eur(t.total):'non trouvé'}</b></div><div class="row" style="margin-top:6px"><span class="grow muted">Articles − remises</span><b class="amt" id="ts"></b></div><p id="tw" class="muted" style="margin:8px 0 0"></p>${t.total?'<button class="btn alt" id="onlyT" type="button">Enregistrer seulement le total (une ligne)</button>':''}</div><button class="btn" id="ok">Ajouter ${t.items.filter(i=>i.on).length} articles</button><details><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details>`);
+ const rem=(t.info?t.info.remises:[]).reduce((a,r)=>a+r.montant,0);const sum=()=>{const v=t.items.filter(i=>i.on).reduce((a,i)=>a+i.prix,0)+rem;document.getElementById('ts').textContent=eur(v);const w=document.getElementById('tw');if(t.total){const d=Math.round((t.total-v)*100)/100;w.innerHTML=Math.abs(d)<0.02?'<b style="color:#0fa57c">✓ Le compte est bon</b>':`<b style="color:#d9573b">Écart de ${eur(d)}</b> : un article a peut-être été mal lu. Corrige-le, ou enregistre seulement le total.`}};sum();
+ const oT=document.getElementById('onlyT');if(oT)oT.onclick=()=>{t.items=[{nom:'Achats '+(document.getElementById('tm').value||t.mag||'ticket'),prix:t.total-rem,qte:1,cat:guess(raw,catsOf(S.cur)),on:true}];draw()};
  sb.querySelectorAll('[data-ck]').forEach(e=>e.onchange=()=>{t.items[e.dataset.ck].on=e.checked;sum()});
  sb.querySelectorAll('[data-n]').forEach(e=>e.oninput=()=>t.items[e.dataset.n].nom=e.value);
  sb.querySelectorAll('[data-c]').forEach(e=>e.onchange=()=>t.items[e.dataset.c].cat=e.value);
