@@ -952,6 +952,8 @@
           o.rec = o.rec || [];
           o.rev = o.rev || [];
           o.bud = o.bud || {};
+          o.repFrom = o.repFrom || "2026-12"; // 1er mois dont le solde est reporté
+          o.repFix = o.repFix || {}; // reports corrigés à la main
           o.epa = o.epa || [];
           o.tickets = o.tickets || [];
           o.suivis.forEach((x) => {
@@ -987,6 +989,79 @@
           if (e.target === sheet) close();
         };
 
+        function soldeMois(k) {
+          const R = S.rev
+            .filter((r) => r.date.slice(0, 7) === k)
+            .reduce((a, r) => a + r.montant, 0);
+          const D = S.dep
+            .filter((d) => d.date.slice(0, 7) === k)
+            .reduce((a, d) => a + d.prix, 0);
+          return [R, D];
+        }
+        const moisPrec = (k) => {
+          const [y, m] = k.split("-").map(Number);
+          return m === 1
+            ? y - 1 + "-12"
+            : y + "-" + String(m - 1).padStart(2, "0");
+        };
+        const nomMois = (k) =>
+          pd(k + "-01").toLocaleDateString("fr-FR", { month: "long" });
+        const sgn = (v) => (v > 0 ? "+" : "") + eur(v);
+        // Ce qui reste (ou manque) à la fin du mois précédent, cumulé
+        function report(k, auto) {
+          if (!auto && S.repFix[k] !== undefined) return S.repFix[k];
+          if (k <= S.repFrom) return 0;
+          const p = moisPrec(k),
+            rp = report(p),
+            [R, D] = soldeMois(p);
+          if (!R && !rp) return 0; // aucune recette notée : solde inconnu
+          return Math.round((rp + R - D) * 100) / 100;
+        }
+        const duMois = (k) =>
+          (/^[ao]/.test(nomMois(k)) ? "du mois d'" : "du mois de ") + nomMois(k);
+        // Ligne affichée en tête des revenus du mois
+        function repLigne(k) {
+          const v = report(k);
+          if (!v) return "";
+          const c = v > 0 ? "#0fa57c" : "var(--warn)";
+          return `<button data-rep="${k}" class="it" style="width:100%;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer"><span class="ic" style="background:${v > 0 ? "#1dd1a122" : "#ff5a5f22"};color:${c};font-size:20px">↪</span><span class="grow"><span class="nm" style="display:block;white-space:normal">Report ${duMois(moisPrec(k))}</span><span class="sub" style="display:block">${v > 0 ? "Ce qu'il te restait" : "Ce qu'il te manquait"}</span></span><b class="amt" style="color:${c}">${sgn(v)}</b></button>`;
+        }
+        function repCard(k, sol) {
+          if (k < S.repFrom && S.repFix[k] === undefined) return "";
+          const p = moisPrec(k),
+            v = report(k),
+            fix = S.repFix[k] !== undefined,
+            vide = !fix && !soldeMois(p)[0] && !report(p);
+          const info = fix
+            ? "Corrigé à la main"
+            : k === S.repFrom
+              ? "Point de départ : touche Corriger pour l'indiquer"
+              : vide
+              ? `Aucune recette notée en ${nomMois(p)}`
+              : p >= today().slice(0, 7)
+                ? "Provisoire, le mois n'est pas fini"
+                : "Calculé automatiquement";
+          return `<div class="card"><div class="row"><div class="grow"><b>Report ${duMois(p)}</b><div class="sub">${info}</div></div><b class="amt" style="color:${v >= 0 ? "#0fa57c" : "var(--warn)"}">${sgn(v)}</b><button class="pill" data-rep="${k}">Corriger</button></div><div class="row" style="margin-top:12px"><b class="grow">Reste avec le report</b><b class="amt" style="font-size:20px;color:${sol + v >= 0 ? "#0fa57c" : "var(--warn)"}">${eur(sol + v)}</b></div></div>`;
+        }
+        function repForm(k) {
+          const p = moisPrec(k),
+            v = report(k);
+          open(`<b style="font-size:20px">Report ${duMois(p)}</b><p class="muted">Ce qu'il te restait vraiment à la fin du mois. S'il te manquait de l'argent, choisis « Il manquait ».</p><form id="frp"><label>Situation</label><select name="sg"><option value="1">Il restait</option><option value="-1" ${v < 0 ? "selected" : ""}>Il manquait</option></select><label>Montant (€)</label><input name="m" inputmode="decimal" required value="${esc(Math.abs(v))}"><button class="btn">Enregistrer</button><button type="button" class="btn alt" id="repAuto">Calcul automatique (${sgn(report(k, 1))})</button></form>`);
+          const f = document.getElementById("frp");
+          f.onsubmit = (e) => {
+            e.preventDefault();
+            S.repFix[k] = Math.abs(num(f.m.value) || 0) * +f.sg.value || 0;
+            save();
+            close();
+            render();
+          };
+          document.getElementById("repAuto").onclick = () => {
+            delete S.repFix[k];
+            save();
+            close();
+            render();
+          };
+        }
         function mois() {
           const t = today().slice(0, 7);
           return S.dep.filter((d) => d.date.startsWith(t));
@@ -1026,8 +1101,9 @@
             const rv = S.rev
               .filter((r) => r.date.slice(0, 7) === today().slice(0, 7))
               .reduce((a, r) => a + r.montant, 0);
-            return rv
-              ? `<div class="row" style="margin-top:12px;gap:8px"><div style="flex:1;background:#ffffff26;border-radius:14px;padding:8px 12px"><div class="sub">Revenus</div><b>${eur(rv)}</b></div><div style="flex:1;background:#ffffff40;border-radius:14px;padding:8px 12px"><div class="sub">Reste à dépenser</div><b style="font-size:18px">${eur(rv - tot)}</b></div></div>`
+            const rep = report(today().slice(0, 7));
+            return rv || rep
+              ? `<div class="row" style="margin-top:12px;gap:8px"><div style="flex:1;background:#ffffff26;border-radius:14px;padding:8px 12px"><div class="sub">Revenus</div><b>${eur(rv)}</b>${rep ? `<div class="sub">Report ${sgn(rep)}</div>` : ""}</div><div style="flex:1;background:#ffffff40;border-radius:14px;padding:8px 12px"><div class="sub">Reste à dépenser</div><b style="font-size:18px">${eur(rv + rep - tot)}</b></div></div>`
               : "";
           })()}<div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}<div class="row sub"><span>1er ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span><span class="grow" style="text-align:center">aujourd'hui : le ${new Date().getDate()}</span><span>${nd} ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span></div></div>
  ${[
@@ -1052,7 +1128,7 @@
    .join("")}
  <button class="card row" id="goEpa" style="width:100%;border:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer;background:linear-gradient(135deg,light-dark(#e6fbf3,#123b32),light-dark(#e9f5ff,#172f45))"><span class="ic" style="background:#1dd1a1;color:#fff;font-size:22px">€</span><span class="grow"><b>Mon épargne</b><br><span class="sub">${S.epa.length ? eur(S.epa.reduce((a, e) => a + (+e.solde || 0), 0)) + " · voir mes projections 1, 5, 10 ans" : "Ajoute tes livrets et vois leur évolution"}</span></span><span class="muted">›</span></button>${budCard()}${(() => {
    const rv = S.rev.filter((r) => r.date.slice(0, 7) === today().slice(0, 7));
-   return `<div class="card"><div class="row"><b class="grow">Revenus du mois</b><button class="pill" id="addRev">+ Ajouter</button></div>${rv.length ? rv.map((r) => `<div class="it" data-rv="${esc(r.id)}" style="cursor:pointer"><span class="ic" style="background:#1dd1a122;color:#0fa57c;font-size:20px">+</span><div class="grow"><div class="nm">${esc(r.nom)}${r.rec ? '<span class="tag">mensuel</span>' : ""}</div><div class="sub">${pd(r.date).toLocaleDateString("fr-FR")}</div></div><div class="amt" style="color:#0fa57c">+${eur(r.montant)}</div></div>`).join("") : '<p class="muted">Ajoute ton salaire ou tes aides pour voir ce qu\'il te reste à dépenser.</p>'}</div>`;
+   return `<div class="card"><div class="row"><b class="grow">Revenus du mois</b><button class="pill" id="addRev">+ Ajouter</button></div>${repLigne(today().slice(0, 7))}${rv.length ? rv.map((r) => `<div class="it" data-rv="${esc(r.id)}" style="cursor:pointer"><span class="ic" style="background:#1dd1a122;color:#0fa57c;font-size:20px">+</span><div class="grow"><div class="nm">${esc(r.nom)}${r.rec ? '<span class="tag">mensuel</span>' : ""}</div><div class="sub">${pd(r.date).toLocaleDateString("fr-FR")}</div></div><div class="amt" style="color:#0fa57c">+${eur(r.montant)}</div></div>`).join("") : '<p class="muted">Ajoute ton salaire ou tes aides pour voir ce qu\'il te reste à dépenser.</p>'}</div>`;
  })()}<button class="btn alt" id="newS">+ Nouveau suivi</button>`;
         }
 
@@ -1366,8 +1442,9 @@
    const rv = S.rev
      .filter((r) => r.date.slice(0, 7) === cur)
      .reduce((a, r) => a + r.montant, 0);
+   const rep = report(cur);
    return rv
-     ? `<div class="card" style="margin-top:14px"><b>Épargne possible</b><p style="margin:6px 0 0">Avec ${eur(rv)} de revenus et une projection de ${eur(proj)}, il te resterait <b style="color:${rv - proj >= 0 ? "#0fa57c" : "var(--warn)"}">${eur(rv - proj)}</b> en fin de mois${rv - proj > 0 ? `. Mets-en ${eur(Math.round((rv - proj) * 0.5))} de côté dès le début du mois prochain.` : ". Réduis tes 2 plus grosses catégories pour revenir à l'équilibre."}</p></div>`
+     ? `<div class="card" style="margin-top:14px"><b>Épargne possible</b><p style="margin:6px 0 0">Avec ${eur(rv)} de revenus${rep ? `, un report de ${sgn(rep)}` : ""} et une projection de ${eur(proj)}, il te resterait <b style="color:${rv + rep - proj >= 0 ? "#0fa57c" : "var(--warn)"}">${eur(rv + rep - proj)}</b> en fin de mois${rv + rep - proj > 0 ? `. Mets-en ${eur(Math.round((rv + rep - proj) * 0.5))} de côté dès le début du mois prochain.` : ". Réduis tes 2 plus grosses catégories pour revenir à l'équilibre."}</p></div>`
      : "";
  })()}<div class="kpi" style="margin-top:14px"><div class="card"><div class="sub">Projection fin de mois</div><div style="font-size:22px;font-weight:800">${eur(proj)}</div></div><div class="card"><div class="sub">Mois dernier</div><div style="font-size:22px;font-weight:800">${eur(sum(dp))}</div></div></div>
  <div class="mh"><span>PRÉCONISATIONS</span></div>${tips.map(([c, t]) => `<div class="card row" style="align-items:flex-start">${chip(c)}<div class="grow" style="font-size:15px">${esc(t)}</div></div>`).join("") || '<div class="card muted">Rien à signaler, tes dépenses sont stables. Continue comme ça !</div>'}
@@ -1731,6 +1808,7 @@
   <rect x="34" y="16" width="52" height="14" rx="5" fill="${lvl[2]}" opacity=".85"/><g clip-path="url(#jar)"><rect x="0" y="${132 - jarH}" width="120" height="${jarH + 4}" fill="url(#liq)" style="transition:all 1s"/><path d="M0 ${132 - jarH} q15 -6 30 0 t30 0 t30 0 t30 0 v6 H0z" fill="#fff" opacity=".35"/></g>
   <path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z" fill="none" stroke="var(--ink)" stroke-width="4" opacity=".75"/><text x="60" y="88" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">${R ? Math.round(rate * 100) + "%" : "?"}</text></svg>
   <div class="grow"><div class="sub" style="font-weight:700">Solde du mois</div><div class="big" style="font-size:clamp(24px,7.5vw,36px);white-space:nowrap;color:${sol >= 0 ? "#0fa57c" : "var(--warn)"}">${sol >= 0 ? "+" : ""}${eur(sol)}</div><b style="color:${lvl[2]}">${lvl[0]}</b><div class="sub">${lvl[1]}</div></div></div>
+ ${repCard(key, sol)}
  <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.length} dépense${dp.length > 1 ? "s" : ""}</div></div></div>
  ${
    R + D
@@ -1739,7 +1817,7 @@
   <div class="row sub"><span>1</span><span class="grow" style="text-align:center"><span style="color:#0fa57c;font-weight:800">━ recettes</span> · <span style="color:var(--acc);font-weight:800">━ dépenses</span> cumulées</span><span>${nd}</span></div></div>`
      : ""
  }
- <div class="card"><div class="row"><b class="grow">Recettes du mois</b><button class="pill" id="addRevM">+ Ajouter</button></div>${rv.length ? rv.map((r) => `<div class="it" data-rv="${esc(r.id)}" style="cursor:pointer"><span class="ic" style="background:#1dd1a122;color:#0fa57c;font-size:22px">+</span><div class="grow"><div class="nm">${esc(r.nom)}${r.rec ? '<span class="tag">mensuel</span>' : ""}</div><div class="sub">${pd(r.date).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}</div></div><b class="amt" style="color:#0fa57c">+${eur(r.montant)}</b></div>`).join("") : '<p class="muted">Aucune recette ce mois-ci. Ajoute ton salaire, une aide, un remboursement, une vente…</p>'}</div>
+ <div class="card"><div class="row"><b class="grow">Recettes du mois</b><button class="pill" id="addRevM">+ Ajouter</button></div>${repLigne(key)}${rv.length ? rv.map((r) => `<div class="it" data-rv="${esc(r.id)}" style="cursor:pointer"><span class="ic" style="background:#1dd1a122;color:#0fa57c;font-size:22px">+</span><div class="grow"><div class="nm">${esc(r.nom)}${r.rec ? '<span class="tag">mensuel</span>' : ""}</div><div class="sub">${pd(r.date).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}</div></div><b class="amt" style="color:#0fa57c">+${eur(r.montant)}</b></div>`).join("") : '<p class="muted">Aucune recette ce mois-ci. Ajoute ton salaire, une aide, un remboursement, une vente…</p>'}</div>
  ${cats.length ? `<div class="card"><b>Où sont partis tes ${eur(D)}</b>${cats.map(([c, v]) => `<div class="row" style="padding:7px 0">${chip(c, 34)}<div class="grow"><div class="row"><span class="grow" style="font-size:15px">${esc(c)}</span><b class="amt">${eur(v)}</b></div><div style="height:8px;border-radius:4px;background:var(--acc2);margin-top:4px"><div style="height:8px;border-radius:4px;width:${(v / cats[0][1]) * 100}%;background:${cc(c)}"></div></div></div></div>`).join("")}</div>` : ""}
  <div class="card"><div class="row"><b class="grow">Ton année ${Y}</b><span class="sub">Touche un mois</span></div><div style="display:flex;gap:4px;align-items:flex-end;height:120px;margin-top:12px">${yr.map(([r, d], i) => `<button data-bmo="${i}" aria-label="${new Date(Y, i, 1).toLocaleDateString("fr-FR", { month: "long" })} : recettes ${eur(r)}, dépenses ${eur(d)}" style="flex:1;min-width:0;background:${i === M ? "var(--acc2)" : "none"};border:0;border-radius:8px;padding:2px 0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;font:inherit;color:inherit"><div style="display:flex;gap:1px;align-items:flex-end;justify-content:center;height:90px"><div style="width:40%;height:${r ? Math.max(3, (r / ym) * 90) : 2}px;background:#1dd1a1;border-radius:3px"></div><div style="width:40%;height:${d ? Math.max(3, (d / ym) * 90) : 2}px;background:#ff5a5f;border-radius:3px"></div></div><div class="sub" style="${i === M ? "color:var(--acc);font-weight:800" : ""}">${"jfmamjjasond"[i]}</div></button>`).join("")}</div></div>`;
         }
@@ -3304,6 +3382,10 @@
           }
           if (t.id === "addRev") {
             revForm();
+            return;
+          }
+          if (t.dataset.rep) {
+            repForm(t.dataset.rep);
             return;
           }
           if (t.id === "addRec") {
