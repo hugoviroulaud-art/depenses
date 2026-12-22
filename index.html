@@ -754,6 +754,8 @@
             .toLowerCase()
             .normalize("NFD")
             .replace(/[\u0300-\u036f]/g, "");
+        const EPC_NOM = "Épargne";
+        const isEpa = (c) => norm(c || "") === "epargne";
         const kwOf = (c) => {
           const n = norm(c);
           let k = [];
@@ -762,6 +764,8 @@
           return k;
         };
         const IC = {
+          piggy:
+            '<path d="M19 8a7 7 0 0 0-13.5 2.5c0 2.5 1.5 4.5 3.5 5.5v2h6v-2c1-.5 2-1.4 2.6-2.5H20v-3h-1.2A7 7 0 0 0 19 8z"/><circle cx="14" cy="9" r=".6"/>',
           cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/>',
           fork: '<path d="M7 2v9M4 2v5a3 3 0 0 0 6 0V2M7 11v11M17 2c-2 2-3 5-3 8h3v12"/>',
           ball: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
@@ -804,6 +808,7 @@
           tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1"/>',
         };
         const ICR = [
+          ["epargne", "piggy"],
           ["voiture|transport|deplacement|billet", "car"],
           ["courses|achat", "" + "cart"],
           ["resto|repas|traiteur|cantine", "fork"],
@@ -930,6 +935,7 @@
           "Santé",
           "Beauté & soins",
           "Impôts & taxes",
+          "Épargne",
         ];
         S = S || {
           suivis: [
@@ -959,6 +965,14 @@
           o.suivis.forEach((x) => {
             if (!x.cats || !x.cats.length) x.cats = [...QCATS];
           });
+          if (!o.epaCat) {
+            // ajoute une seule fois la catégorie Épargne aux suivis du quotidien
+            o.suivis.forEach((x) => {
+              if ((x.kind || "quot") === "quot" && !x.cats.some(isEpa))
+                x.cats = [...x.cats, EPC_NOM];
+            });
+            o.epaCat = 1;
+          }
           if (!o.suivis.some((x) => x.id === o.cur)) o.cur = o.suivis[0].id;
           return o;
         }
@@ -1097,7 +1111,7 @@
             new Date().getMonth() + 1,
             0,
           ).getDate();
-          return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">Ce mois-ci · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(tot)}</div><div class="sub">${m.length} dépenses</div>${(() => {
+          return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">Ce mois-ci · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(tot)}</div><div class="sub">${m.length} dépenses${epaMis(m) ? ` · dont ${eur(epaMis(m))} mis de côté` : ""}</div>${(() => {
             const rv = S.rev
               .filter((r) => r.date.slice(0, 7) === today().slice(0, 7))
               .reduce((a, r) => a + r.montant, 0);
@@ -1333,6 +1347,7 @@
             )}</div><div class="row sub" style="margin-top:4px"><span>1</span><span class="grow"></span><span>15</span><span class="grow"></span><span>${nd}</span></div></div>`;
         }
         function vConseils() {
+          const DEP = S.dep.filter((d) => !isEpa(d.cat));
           const n = new Date(),
             ym = (d) => d.date.slice(0, 7),
             key = (y, m) => y + "-" + String(m + 1).padStart(2, "0");
@@ -1341,18 +1356,18 @@
               new Date(n.getFullYear(), n.getMonth() - 1, 1).getFullYear(),
               (n.getMonth() + 11) % 12,
             );
-          const months = [...new Set(S.dep.map(ym))]
+          const months = [...new Set(DEP.map(ym))]
             .filter((k) => k < cur)
             .sort()
             .slice(-3);
           const sum = (l) => l.reduce((a, d) => a + d.prix, 0);
-          const dm = S.dep.filter((d) => ym(d) === cur),
-            dp = S.dep.filter((d) => ym(d) === prev);
+          const dm = DEP.filter((d) => ym(d) === cur),
+            dp = DEP.filter((d) => ym(d) === prev);
           const day = n.getDate(),
             nd = new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate();
           const proj = day ? (sum(dm) / day) * nd : 0;
           const base = months.length
-            ? sum(S.dep.filter((d) => months.includes(ym(d)))) / months.length
+            ? sum(DEP.filter((d) => months.includes(ym(d)))) / months.length
             : proj;
           const target = Math.round((base * 0.9) / 10) * 10;
           const by = (l) => {
@@ -1364,7 +1379,7 @@
             bp = by(dp);
           const tips = [];
           const top = Object.entries(bc).sort((a, b) => b[1] - a[1]);
-          if (!S.dep.length)
+          if (!DEP.length)
             return `<div class="card muted">Ajoute quelques dépenses ou tickets : tes conseils personnalisés apparaîtront ici.</div>`;
           top.slice(0, 3).forEach(([c, v]) => {
             const p = bp[c] || 0;
@@ -1384,7 +1399,7 @@
             ]);
           const abo = [
             ...new Set(
-              S.dep
+              DEP
                 .filter(
                   (d) =>
                     /abonnement|charge/i.test(norm(d.cat)) ||
@@ -1443,8 +1458,9 @@
      .filter((r) => r.date.slice(0, 7) === cur)
      .reduce((a, r) => a + r.montant, 0);
    const rep = report(cur);
+   const E = epaMis(S.dep.filter((d) => ym(d) === cur));
    return rv
-     ? `<div class="card" style="margin-top:14px"><b>Épargne possible</b><p style="margin:6px 0 0">Avec ${eur(rv)} de revenus${rep ? `, un report de ${sgn(rep)}` : ""} et une projection de ${eur(proj)}, il te resterait <b style="color:${rv + rep - proj >= 0 ? "#0fa57c" : "var(--warn)"}">${eur(rv + rep - proj)}</b> en fin de mois${rv + rep - proj > 0 ? `. Mets-en ${eur(Math.round((rv + rep - proj) * 0.5))} de côté dès le début du mois prochain.` : ". Réduis tes 2 plus grosses catégories pour revenir à l'équilibre."}</p></div>`
+     ? `<div class="card" style="margin-top:14px"><b>Épargne possible</b><p style="margin:6px 0 0">Avec ${eur(rv)} de revenus${rep ? `, un report de ${sgn(rep)}` : ""} ${E ? `, ${eur(E)} déjà mis de côté` : ""} et une projection de ${eur(proj)}, il te resterait <b style="color:${rv + rep - E - proj >= 0 ? "#0fa57c" : "var(--warn)"}">${eur(rv + rep - E - proj)}</b> en fin de mois${rv + rep - E - proj > 0 ? `. Mets-en ${eur(Math.round((rv + rep - E - proj) * 0.5))} de côté dès le début du mois prochain.` : ". Réduis tes 2 plus grosses catégories pour revenir à l'équilibre."}</p></div>`
      : "";
  })()}<div class="kpi" style="margin-top:14px"><div class="card"><div class="sub">Projection fin de mois</div><div style="font-size:22px;font-weight:800">${eur(proj)}</div></div><div class="card"><div class="sub">Mois dernier</div><div style="font-size:22px;font-weight:800">${eur(sum(dp))}</div></div></div>
  <div class="mh"><span>PRÉCONISATIONS</span></div>${tips.map(([c, t]) => `<div class="card row" style="align-items:flex-start">${chip(c)}<div class="grow" style="font-size:15px">${esc(t)}</div></div>`).join("") || '<div class="card muted">Rien à signaler, tes dépenses sont stables. Continue comme ça !</div>'}
@@ -1659,7 +1675,7 @@
          return L.map((e, ix) => {
            const c = EPC[ix % 8],
              p = { b: S10.per[e.id] || 0 };
-           return `<div class="it" data-ep="${esc(e.id)}" style="cursor:pointer;align-items:flex-start"><span class="ic" style="background:${c}22;color:${c}"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 8a7 7 0 0 0-13.5 2.5c0 2.5 1.5 4.5 3.5 5.5v2h6v-2c1-.5 2-1.4 2.6-2.5H20v-3h-1.2A7 7 0 0 0 19 8z"/><circle cx="14" cy="9" r=".6"/></svg></span><div class="grow"><div class="row"><div class="nm grow">${esc(e.nom)}</div><b class="amt">${eur(+e.solde || 0)}</b></div><div class="sub">${(+e.taux).toLocaleString("fr-FR")} %${(e.net ?? 1) < 1 ? " brut" : " net"} · ${eur(+e.vers || 0)}/mois · 10 ans : ${eur0(p.b)}${e.fin ? " (fermé en " + pd(e.fin + "-01").toLocaleDateString("fr-FR", { month: "short", year: "numeric" }) + ")" : ""}</div>${e.max && (+e.solde || 0) >= e.max ? '<span class="tag" style="margin:4px 0 0;display:inline-block">Plafond atteint : tes versements vont sur un autre livret</span>' : ""}${e.max ? `<div style="height:7px;border-radius:4px;background:var(--acc2);margin-top:6px"><div style="height:7px;border-radius:4px;width:${Math.min(100, ((+e.solde || 0) / e.max) * 100)}%;background:${c}"></div></div><div class="sub" style="font-size:12px">Plafond ${eur(e.max)}</div>` : ""}</div></div>`;
+           return `<div class="it" data-ep="${esc(e.id)}" style="cursor:pointer;align-items:flex-start"><span class="ic" style="background:${c}22;color:${c}"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 8a7 7 0 0 0-13.5 2.5c0 2.5 1.5 4.5 3.5 5.5v2h6v-2c1-.5 2-1.4 2.6-2.5H20v-3h-1.2A7 7 0 0 0 19 8z"/><circle cx="14" cy="9" r=".6"/></svg></span><div class="grow"><div class="row"><div class="nm grow">${esc(e.nom)}</div><b class="amt">${eur(+e.solde || 0)}</b></div><div class="sub">${(+e.taux).toLocaleString("fr-FR")} %${(e.net ?? 1) < 1 ? " brut" : " net"} · ${eur(+e.vers || 0)}/mois · 10 ans : ${eur0(p.b)}${e.fin ? " (fermé en " + pd(e.fin + "-01").toLocaleDateString("fr-FR", { month: "short", year: "numeric" }) + ")" : ""}</div>${e.max && (+e.solde || 0) >= e.max ? '<span class="tag" style="margin:4px 0 0;display:inline-block">Plafond atteint : tes versements vont sur un autre livret</span>' : ""}${e.max ? `<div style="height:7px;border-radius:4px;background:var(--acc2);margin-top:6px"><div style="height:7px;border-radius:4px;width:${Math.min(100, ((+e.solde || 0) / e.max) * 100)}%;background:${c}"></div></div><div class="sub" style="font-size:12px">Plafond ${eur(e.max)}</div>` : ""}<button class="pill" data-vers="${esc(e.id)}" style="margin-top:8px;color:#0fa57c">+ Verser</button></div></div>`;
          }).join("");
        })()
      : '<p class="muted">Ajoute ton Livret Bleu, ton LDDS, ton LEP… avec leur solde actuel et ce que tu y verses chaque mois.</p>'
@@ -1740,7 +1756,8 @@
           const R = rv.reduce((a, r) => a + r.montant, 0),
             D = dp.reduce((a, d) => a + d.prix, 0),
             sol = R - D,
-            rate = R ? sol / R : 0;
+            E = epaMis(dp), // l'épargne n'est pas de l'argent perdu
+            rate = R ? (sol + E) / R : 0;
           const fill = R ? Math.max(0, Math.min(1, rate)) : 0;
           const lvl = !R
             ? [
@@ -1757,12 +1774,12 @@
               : rate >= 0
                 ? [
                     "Ça passe, de justesse",
-                    `Il te reste ${Math.round(rate * 100)} % de tes revenus. Vise 20 %.`,
+                    `Tu gardes ${Math.round(rate * 100)} % de tes revenus. Vise 20 %.`,
                     "#e08a00",
                   ]
                 : [
                     "Aïe, ça dépasse",
-                    `Tu as dépensé ${eur(-sol)} de plus que tes revenus.`,
+                    `Tu as dépensé ${eur(-sol - E)} de plus que tes revenus.`,
                     "#ff3b5c",
                   ];
           const nd = new Date(Y, M + 1, 0).getDate();
@@ -1809,7 +1826,7 @@
   <path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z" fill="none" stroke="var(--ink)" stroke-width="4" opacity=".75"/><text x="60" y="88" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">${R ? Math.round(rate * 100) + "%" : "?"}</text></svg>
   <div class="grow"><div class="sub" style="font-weight:700">Solde du mois</div><div class="big" style="font-size:clamp(24px,7.5vw,36px);white-space:nowrap;color:${sol >= 0 ? "#0fa57c" : "var(--warn)"}">${sol >= 0 ? "+" : ""}${eur(sol)}</div><b style="color:${lvl[2]}">${lvl[0]}</b><div class="sub">${lvl[1]}</div></div></div>
  ${repCard(key, sol)}
- <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.length} dépense${dp.length > 1 ? "s" : ""}</div></div></div>
+ <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.length} dépense${dp.length > 1 ? "s" : ""}${E ? `, dont ${eur(E)} d'épargne` : ""}</div></div></div>
  ${
    R + D
      ? `<div class="card"><b>Recettes vs dépenses</b><div style="display:flex;height:22px;border-radius:11px;overflow:hidden;margin-top:12px;background:var(--acc2)"><div style="width:${(R / (R + D)) * 100}%;background:linear-gradient(90deg,#1dd1a1,#3aa8ff)"></div><div style="width:${(D / (R + D)) * 100}%;background:linear-gradient(90deg,#ff9f43,#ff5a5f)"></div></div>
@@ -1909,7 +1926,99 @@
           a.remove();
         }
 
+        const epaMis = (l) =>
+          l.filter((d) => isEpa(d.cat)).reduce((a, d) => a + d.prix, 0);
+        function moveEpa(id, v) {
+          const e = S.epa.find((x) => x.id === id);
+          if (e) e.solde = Math.round(((+e.solde || 0) + v) * 100) / 100;
+        }
+        // Versement : sort du compte courant et s'ajoute au livret choisi
+        function versForm(d) {
+          d = d || {};
+          const old = d.id ? d : null;
+          if (!S.epa.length && !old) {
+            open(
+              `<b style="font-size:20px">Mettre de côté</b><p class="muted">Ajoute d'abord un livret avec son solde actuel.</p><button class="btn" id="vNew">Ajouter un livret</button>`,
+            );
+            document.getElementById("vNew").onclick = () => epaForm();
+            return;
+          }
+          const perdu = old && !S.epa.some((e) => e.id === d.epa);
+          const quot = S.suivis.filter((x) => (x.kind || "quot") === "quot");
+          const suivi =
+            d.suivi ||
+            (quot.find((x) => x.id === S.cur) || quot[0] || S.suivis[0]).id;
+          open(`<b style="font-size:20px">${old ? "Modifier le versement" : "Mettre de côté"}</b><p class="muted">Le montant est retiré de ton compte courant et ajouté au livret.</p><form id="fve"><label>Livret</label><select name="l">${perdu ? `<option value="${esc(d.epa)}" selected>Livret supprimé</option>` : ""}${S.epa.map((e) => `<option value="${esc(e.id)}" ${e.id === d.epa ? "selected" : ""}>${esc(e.nom)}</option>`).join("")}</select><div class="grid3"><div style="grid-column:span 2"><label>Montant (€)</label><input name="m" inputmode="decimal" required placeholder="200" value="${esc(d.prix ? String(d.prix).replace(".", ",") : "")}"></div><div><label>Date</label><input name="d" type="date" value="${esc(d.date || today())}"></div></div><div class="sub" id="vInfo" style="margin-top:12px;font-weight:700"></div>${old ? "" : '<label class="row" style="color:var(--ink);font-size:15px"><input type="checkbox" name="rc" style="width:22px;box-shadow:none"> Répéter chaque mois</label>'}<button class="btn" style="background:linear-gradient(135deg,#1dd1a1,#3aa8ff)">Enregistrer</button>${old ? '<button type="button" class="btn alt" id="vDel" style="color:var(--warn)">Supprimer</button>' : ""}</form>`);
+          const f = document.getElementById("fve");
+          const info = () => {
+            const e = S.epa.find((x) => x.id === f.l.value),
+              el = document.getElementById("vInfo");
+            if (!e) return (el.textContent = "");
+            const a = +e.solde || 0,
+              b = a - (old && old.epa === e.id ? old.prix : 0) + num(f.m.value);
+            el.textContent =
+              `${e.nom} : ${eur(a)} → ${eur(b)}` +
+              (e.max && b > e.max ? ` · dépasse le plafond (${eur(e.max)})` : "");
+            el.style.color = e.max && b > e.max ? "var(--warn)" : "#0fa57c";
+          };
+          f.m.oninput = f.l.onchange = info;
+          info();
+          f.onsubmit = (ev) => {
+            ev.preventDefault();
+            const m = Math.round(num(f.m.value) * 100) / 100;
+            if (!(m > 0)) return toast("Indique un montant positif");
+            const e = S.epa.find((x) => x.id === f.l.value);
+            const o = {
+              ...(old || {}),
+              id: d.id || uid(),
+              ts: d.ts || Date.now(),
+              nom: e ? "Versement " + e.nom : d.nom,
+              prix: m,
+              qte: 1,
+              date: f.d.value || today(),
+              cat: EPC_NOM,
+              suivi,
+              mag: "",
+              epa: f.l.value,
+            };
+            if (!old && f.rc.checked) {
+              const rr = {
+                id: uid(),
+                kind: "dep",
+                nom: o.nom,
+                prix: m,
+                jour: pd(o.date).getDate(),
+                suivi,
+                cat: EPC_NOM,
+                epa: o.epa,
+                start: o.date.slice(0, 7),
+                done: [o.date.slice(0, 7)],
+              };
+              S.rec.push(rr);
+              o.rec = rr.id;
+            }
+            if (old) moveEpa(old.epa, -old.prix);
+            moveEpa(o.epa, m);
+            const i = S.dep.findIndex((x) => x.id === o.id);
+            i >= 0 ? (S.dep[i] = o) : S.dep.push(o);
+            save();
+            close();
+            render();
+            toast(`${eur(m)} mis de côté`, "#1dd1a1");
+          };
+          const del = document.getElementById("vDel");
+          if (del)
+            del.onclick = () => {
+              moveEpa(old.epa, -old.prix);
+              S.dep = S.dep.filter((x) => x.id !== old.id);
+              save();
+              close();
+              render();
+            };
+        }
+
         function formDep(d) {
+          if (d && d.epa) return versForm(d);
           d = d || {
             id: "",
             nom: "",
@@ -1939,6 +2048,15 @@
           f.nom.oninput = () => {
             if (!d.id) f.cat.value = guess(f.nom.value, catsOf(f.suivi.value));
           };
+          if (!d.id)
+            f.cat.onchange = () => {
+              if (isEpa(f.cat.value))
+                versForm({
+                  prix: num(f.prix.value),
+                  date: f.date.value,
+                  suivi: f.suivi.value,
+                });
+            };
           f.suivi.onchange = () => {
             f.cat.innerHTML = co(f.suivi.value, "");
             f.cat.value = guess(f.nom.value, catsOf(f.suivi.value));
@@ -1997,7 +2115,8 @@
         function addMenu() {
           open(`<div class="row"><b class="grow">Ajouter une dépense</b><select id="cur" style="width:50%">${S.suivis.map((s) => `<option value="${esc(s.id)}" ${s.id === S.cur ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></div>
  <button class="btn" id="scan" style="padding:24px">Scanner un ticket<br><span style="font-weight:500;font-size:14px">chaque article classé automatiquement</span></button>
- <div class="grid3"><button class="btn alt" id="gal">Galerie</button><button class="btn alt" id="pdf">PDF</button><button class="btn alt" id="man">À la main</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="arev" style="color:#0fa57c">+ Revenu</button><button class="btn alt" id="arec">Récurrente</button></div>`);
+ <div class="grid3"><button class="btn alt" id="gal">Galerie</button><button class="btn alt" id="pdf">PDF</button><button class="btn alt" id="man">À la main</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="arev" style="color:#0fa57c">+ Revenu</button><button class="btn alt" id="arec">Récurrente</button></div><button class="btn alt" id="aepa" style="color:#0fa57c">+ Épargne</button>`);
+          document.getElementById("aepa").onclick = () => versForm();
           document.getElementById("arev").onclick = () => revForm();
           document.getElementById("arec").onclick = () => recForm();
           document.getElementById("pdf").onclick = () =>
@@ -3384,6 +3503,10 @@
             revForm();
             return;
           }
+          if (t.dataset.vers) {
+            versForm({ epa: t.dataset.vers });
+            return;
+          }
           if (t.dataset.rep) {
             repForm(t.dataset.rep);
             return;
@@ -3649,7 +3772,9 @@
                     suivi: r.suivi,
                     mag: "",
                     rec: r.id,
+                    ...(r.epa ? { epa: r.epa } : {}),
                   });
+                if (r.epa) moveEpa(r.epa, r.prix);
                 (r.done = r.done || []).push(k);
                 ch = 1;
               }
@@ -3701,7 +3826,7 @@
           return r >= 1 ? "#ff3b5c" : r >= 0.8 ? "#ff9f43" : "var(--mint)";
         }
         function budCard() {
-          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))];
+          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].filter((c) => !isEpa(c));
           const set = all.filter((c) => S.bud[c]);
           return `<div class="card"><div class="row"><b class="grow">Budgets du mois</b><button class="pill" id="setBud">${set.length ? "Modifier" : "Définir"}</button></div>${
             set.length
@@ -3715,7 +3840,7 @@
           }</div>`;
         }
         function budForm() {
-          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))];
+          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].filter((c) => !isEpa(c));
           open(
             `<b style="font-size:20px">Budgets mensuels</b><p class="muted">Laisse vide pour ne pas suivre une catégorie.</p><form id="fb">${all.map((c, i) => `<div class="row" style="padding:6px 0">${chip(c, 36)}<span class="grow">${esc(c)}</span><input data-b="${i}" inputmode="decimal" placeholder="—" style="width:96px" value="${S.bud[c] || ""}"></div>`).join("")}<button class="btn">Enregistrer</button></form>`,
           );
@@ -3775,12 +3900,13 @@
             };
         }
         function recForm() {
-          const c0 = catsOf(S.cur);
+          const c0 = catsOf(S.cur).filter((c) => !isEpa(c));
           open(`<b style="font-size:20px">Dépense récurrente</b><p class="muted">Ajoutée automatiquement chaque mois, ex. loyer, Netflix, assurance.</p><form id="fr2"><label>Nom</label><input name="nom" required placeholder="Loyer"><div class="grid3"><div><label>Montant</label><input name="m" inputmode="decimal" required></div><div><label>Jour</label><input name="j" type="number" min="1" max="31" value="${new Date().getDate()}"></div><div><label>Suivi</label><select name="s">${S.suivis.map((x) => `<option value="${esc(x.id)}" ${x.id === S.cur ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</select></div></div>
  <label>Catégorie</label><select name="c">${c0.map((c) => `<option>${esc(c)}</option>`).join("")}</select><label>À partir de</label><input name="st" type="month" value="${today().slice(0, 7)}"><button class="btn">Créer</button></form>`);
           const f = document.getElementById("fr2");
           f.s.onchange = () => {
             f.c.innerHTML = catsOf(f.s.value)
+              .filter((c) => !isEpa(c))
               .map((c) => `<option>${esc(c)}</option>`)
               .join("");
           };
