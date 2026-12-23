@@ -1624,6 +1624,7 @@
               if (a.on === false) return;
               const it = (a.b * rr(a)) / 12;
               a.acc = (a.acc || 0) + it;
+              a.gain = (a.gain || 0) + it;
               i += it;
             });
             if ((m + 1) % 12 === 0)
@@ -1637,13 +1638,51 @@
           });
           const per = {};
           L.forEach((a) => (per[a.id] = a.b));
-          return { b: all.reduce((x, a) => x + a.b, 0), i, v, per, over: ov.b };
+          const det = all.map((a) => ({
+            id: a.id,
+            nom: a.nom,
+            taux: a.taux,
+            brut: (a.net ?? 1) < 1,
+            debut: a.id === "_over" ? 0 : +a.solde || 0,
+            fin: a.b,
+            gain: a.gain || 0,
+            ferme: a.on === false,
+          }));
+          return {
+            b: all.reduce((x, a) => x + a.b, 0),
+            i,
+            v,
+            per,
+            over: ov.b,
+            det,
+          };
         }
         function epGain(x) {
           const T = epTarget();
           return simAll(10, x, T).b - simAll(10, 0, T).b;
         }
         const eur0 = (n) => Math.round(n).toLocaleString("fr-FR") + " €";
+        // Détail d'une projection, livret par livret
+        function epDetail(y) {
+          const R = simAll(y, epX, epTarget());
+          const L = R.det.filter(
+            (a) => a.id !== "_over" || a.fin > 0.5 || a.gain > 0.5,
+          );
+          const ans = (n) => `${n} an${n > 1 ? "s" : ""}`;
+          const lg = (t, v, c) =>
+            `<div class="row sub" style="padding:2px 0"><span class="grow">${t}</span><span style="white-space:nowrap${c ? ";font-weight:800;color:" + c : ""}">${v}</span></div>`;
+          open(`<b style="font-size:20px">Dans ${ans(y)}, livret par livret</b><div class="pills" style="margin:12px 0">${[1, 5, 10].map((n) => `<button class="pill ${n === y ? "on" : ""}" data-dy2="${n}">${ans(n)}</button>`).join("")}</div>
+ <div class="card" style="margin:0 0 12px"><div class="row"><b class="grow">Total</b><b class="amt" style="font-size:20px">${eur0(R.b)}</b></div>${lg("Intérêts gagnés", "+" + eur0(R.i), "#0fa57c")}</div>
+ <div class="card" style="margin:0">${L.map((a, ix) => {
+   const c = a.id === "_over" ? "#7a7d9c" : EPC[ix % 8],
+     mv = a.fin - a.debut - a.gain;
+   return `<div data-det="${esc(a.id)}" style="padding:12px 0${ix ? ";border-top:1px solid #8883" : ""}"><div class="row"><span style="width:12px;height:12px;border-radius:6px;flex:none;background:${c}"></span><div class="grow"><b>${esc(a.nom)}</b><div class="sub">${(+a.taux).toLocaleString("fr-FR")} % ${a.brut ? "brut" : "net"}${a.ferme ? " · fermé d'ici là" : ""}${a.id === "_over" ? " · reçoit ce qui dépasse les plafonds" : ""}</div></div><b class="amt" style="color:#0fa57c">+${eur0(a.gain)}</b></div><div style="margin:6px 0 0 24px">${lg("Aujourd'hui", eur0(a.debut))}${Math.abs(mv) >= 0.5 ? lg(mv > 0 ? "Versements reçus" : "Transféré ailleurs", (mv > 0 ? "+" : "−") + eur0(Math.abs(mv))) : ""}${lg("Intérêts", "+" + eur0(a.gain), "#0fa57c")}${lg(`<b>Dans ${ans(y)}</b>`, `<b>${eur0(a.fin)}</b>`)}</div></div>`;
+ }).join("")}</div>
+ <p class="muted" style="font-size:13px">${epX ? `Comprend les +${eur0(epX)}/mois du curseur « Et si j'épargnais plus ? ». ` : ""}Estimation avec les taux actuels, supposés constants. Les montants sont arrondis à l'euro.</p>`);
+          sb.querySelectorAll("[data-dy2]").forEach(
+            (b) => (b.onclick = () => epDetail(+b.dataset.dy2)),
+          );
+        }
         function vEpargne() {
           const L = S.epa;
           const tot = L.reduce((a, e) => a + (+e.solde || 0), 0);
@@ -1669,7 +1708,7 @@
        ]
          .map(
            ([y, p]) =>
-             `<div class="card" style="margin:0;text-align:center;padding:14px 8px"><div class="sub" style="font-weight:800">Dans ${y} an${y > 1 ? "s" : ""}</div><div style="font-size:clamp(16px,4.8vw,21px);font-weight:800;white-space:nowrap">${eur0(p.b)}</div><div class="sub" style="color:#0fa57c;font-weight:700">+${eur0(p.i)} d'intérêts</div></div>`,
+             `<button class="card" data-epy="${y}" aria-label="Détail par livret dans ${y} an${y > 1 ? "s" : ""}" style="margin:0;text-align:center;padding:14px 8px;border:0;font:inherit;color:var(--ink);cursor:pointer"><div class="sub" style="font-weight:800">Dans ${y} an${y > 1 ? "s" : ""}</div><div style="font-size:clamp(16px,4.8vw,21px);font-weight:800;white-space:nowrap">${eur0(p.b)}</div><div class="sub" style="color:#0fa57c;font-weight:700">+${eur0(p.i)} d'intérêts</div><div class="sub" style="margin-top:4px">Détail ›</div></button>`,
          )
          .join("")}</div>
  ${p10.over > 1 ? `<div class="card" style="background:#fff6e6"><b>Ce qui ne rentre plus dans tes livrets</b><p style="margin:6px 0 0">Quand un livret est plein (ou fermé), l'argent va d'abord sur ton livret avec de la place le mieux rémunéré (${esc((S.epa.filter((e) => !e.max || ((+e.solde || 0) < e.max && !e.fin)).sort((a, b) => b.taux * (b.net ?? 1) - a.taux * (a.net ?? 1))[0] || { nom: "aucun" }).nom)}), puis sur un <b>livret classique à 0,30 % brut</b>. Dans 10 ans, il y aurait <b>${eur0(p10.over)}</b> sur ce livret classique.</p></div>` : ""}<div class="card"><b>Ta courbe sur 10 ans</b><svg viewBox="0 0 300 124" width="100%" height="150" preserveAspectRatio="none" style="margin-top:12px;overflow:visible"><defs><linearGradient id="eg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1dd1a1" stop-opacity=".35"/><stop offset="1" stop-color="#1dd1a1" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#eg)" points="0,120 ${pt.join(" ")} 300,120"/><polyline fill="none" stroke="#0fa57c" stroke-width="3" vector-effect="non-scaling-stroke" points="${pt.join(" ")}"/>${[1, 5, 10].map((y) => `<circle cx="${y * 30}" cy="${(118 - (ser[y] / mx) * 106).toFixed(1)}" r="4" fill="#fff" stroke="#0fa57c" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join("")}</svg><div class="row sub"><span>Aujourd'hui</span><span class="grow" style="text-align:center">5 ans</span><span>10 ans</span></div></div>
@@ -3509,6 +3548,10 @@
           }
           if (t.id === "addRev") {
             revForm();
+            return;
+          }
+          if (t.dataset.epy) {
+            epDetail(+t.dataset.epy);
             return;
           }
           if (t.dataset.vers) {
