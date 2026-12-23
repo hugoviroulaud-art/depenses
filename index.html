@@ -1111,15 +1111,23 @@
             new Date().getMonth() + 1,
             0,
           ).getDate();
-          return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">Ce mois-ci · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(tot)}</div><div class="sub">${m.length} dépenses${epaMis(m) ? ` · dont ${eur(epaMis(m))} mis de côté` : ""}</div>${(() => {
-            const rv = S.rev
+          const rv = S.rev
               .filter((r) => r.date.slice(0, 7) === today().slice(0, 7))
-              .reduce((a, r) => a + r.montant, 0);
-            const rep = report(today().slice(0, 7));
-            return rv || rep
-              ? `<div class="row" style="margin-top:12px;gap:8px"><div style="flex:1;background:#ffffff26;border-radius:14px;padding:8px 12px"><div class="sub">Revenus</div><b>${eur(rv)}</b>${rep ? `<div class="sub">Report ${sgn(rep)}</div>` : ""}</div><div style="flex:1;background:#ffffff40;border-radius:14px;padding:8px 12px"><div class="sub">Reste à dépenser</div><b style="font-size:18px">${eur(rv + rep - tot)}</b></div></div>`
+              .reduce((a, r) => a + r.montant, 0),
+            rep = report(today().slice(0, 7)),
+            avec = rv || rep, // sans revenu ni report, le reste est inconnu
+            reste = rv + rep - tot,
+            nbD = `${m.length} dépense${m.length > 1 ? "s" : ""}`,
+            mis = epaMis(m)
+              ? `dont ${eur(epaMis(m))} mis de côté`
               : "";
-          })()}<div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}<div class="row sub"><span>1er ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span><span class="grow" style="text-align:center">aujourd'hui : le ${new Date().getDate()}</span><span>${nd} ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span></div></div>
+          const tuile = (t, v, x) =>
+            `<div style="flex:1;min-width:0;background:#ffffff26;border-radius:14px;padding:8px 12px"><div class="sub">${t}</div><b>${v}</b>${x ? `<div class="sub">${x}</div>` : ""}</div>`;
+          return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">${avec ? "Reste à dépenser" : "Dépensé"} · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(avec ? reste : tot)}</div>${
+            avec
+              ? `<div class="row" style="margin-top:12px;gap:8px;align-items:stretch">${tuile("Déjà dépensé", eur(tot), mis || nbD)}${tuile("Revenus", eur(rv), rep ? `Report ${sgn(rep)}` : "")}</div>`
+              : `<div class="sub">${nbD}${mis ? " · " + mis : ""}</div>`
+          }<div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}<div class="row sub"><span>1er ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span><span class="grow" style="text-align:center">aujourd'hui : le ${new Date().getDate()}</span><span>${nd} ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span></div></div>
  ${[
    ["quot", "Au quotidien"],
    ["projet", "Projets"],
