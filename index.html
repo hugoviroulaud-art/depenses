@@ -435,8 +435,8 @@
     />
     <input type="file" id="fPdf" accept="application/pdf,.pdf" hidden />
     <input type="file" id="fJson" accept=".json" hidden />
-    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script>
       {
         const KW = {
@@ -1722,7 +1722,7 @@
          return L.map((e, ix) => {
            const c = EPC[ix % 8],
              p = { b: S10.per[e.id] || 0 };
-           return `<div class="it" data-ep="${esc(e.id)}" style="cursor:pointer;align-items:flex-start"><span class="ic" style="background:${c}22;color:${c}"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 8a7 7 0 0 0-13.5 2.5c0 2.5 1.5 4.5 3.5 5.5v2h6v-2c1-.5 2-1.4 2.6-2.5H20v-3h-1.2A7 7 0 0 0 19 8z"/><circle cx="14" cy="9" r=".6"/></svg></span><div class="grow"><div class="row"><div class="nm grow">${esc(e.nom)}</div><b class="amt">${eur(+e.solde || 0)}</b></div><div class="sub">${(+e.taux).toLocaleString("fr-FR")} %${(e.net ?? 1) < 1 ? " brut" : " net"} · ${eur(+e.vers || 0)}/mois · 10 ans : ${eur0(p.b)}${e.fin ? " (fermé en " + pd(e.fin + "-01").toLocaleDateString("fr-FR", { month: "short", year: "numeric" }) + ")" : ""}</div>${e.max && (+e.solde || 0) >= e.max ? '<span class="tag" style="margin:4px 0 0;display:inline-block">Plafond atteint : tes versements vont sur un autre livret</span>' : ""}${e.max ? `<div style="height:7px;border-radius:4px;background:var(--acc2);margin-top:6px"><div style="height:7px;border-radius:4px;width:${Math.min(100, ((+e.solde || 0) / e.max) * 100)}%;background:${c}"></div></div><div class="sub" style="font-size:12px">Plafond ${eur(e.max)}</div>` : ""}<button class="pill" data-vers="${esc(e.id)}" style="margin-top:8px;color:#0fa57c">+ Verser</button></div></div>`;
+           return `<div class="it" data-ep="${esc(e.id)}" style="cursor:pointer;align-items:flex-start"><span class="ic" style="background:${c}22;color:${c}"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 8a7 7 0 0 0-13.5 2.5c0 2.5 1.5 4.5 3.5 5.5v2h6v-2c1-.5 2-1.4 2.6-2.5H20v-3h-1.2A7 7 0 0 0 19 8z"/><circle cx="14" cy="9" r=".6"/></svg></span><div class="grow"><div class="row"><div class="nm grow">${esc(e.nom)}</div><b class="amt">${eur(+e.solde || 0)}</b></div><div class="sub">${(+e.taux).toLocaleString("fr-FR")} %${(e.net ?? 1) < 1 ? " brut" : " net"} · ${eur(+e.vers || 0)}/mois · 10 ans : ${eur0(p.b)}${e.fin ? " (fermé en " + pd(e.fin + "-01").toLocaleDateString("fr-FR", { month: "short", year: "numeric" }) + ")" : ""}</div>${e.max && (+e.solde || 0) >= e.max ? '<span class="tag" style="margin:4px 0 0;display:inline-block">Plafond atteint : tes versements vont sur un autre livret</span>' : ""}${e.max ? `<div style="height:7px;border-radius:4px;background:var(--acc2);margin-top:6px"><div style="height:7px;border-radius:4px;width:${Math.min(100, ((+e.solde || 0) / e.max) * 100)}%;background:${c}"></div></div><div class="sub" style="font-size:12px">Plafond ${eur(e.max)}</div>` : ""}<div class="row" style="margin-top:8px;gap:8px"><button class="pill" data-vers="${esc(e.id)}" style="color:#0fa57c">+ Verser</button><button class="pill" data-repr="${esc(e.id)}">− Reprendre</button></div></div></div>`;
          }).join("");
        })()
      : '<p class="muted">Ajoute ton Livret Bleu, ton LDDS, ton LEP… avec leur solde actuel et ce que tu y verses chaque mois.</p>'
@@ -1804,9 +1804,11 @@
             D = dp.reduce((a, d) => a + d.prix, 0),
             sol = R - D,
             E = epaMis(dp), // l'épargne n'est pas de l'argent perdu
-            rate = R ? (sol + E) / R : 0;
-          const fill = R ? Math.max(0, Math.min(1, rate)) : 0;
-          const lvl = !R
+            W = epaRepris(rv), // repris sur l'épargne : pas un vrai revenu
+            garde = sol + E - W,
+            rate = R - W > 0 ? garde / (R - W) : 0;
+          const fill = R - W > 0 ? Math.max(0, Math.min(1, rate)) : 0;
+          const lvl = !(R - W > 0)
             ? [
                 "Ajoute tes revenus",
                 "Salaire, aides, remboursements… pour voir ce qu'il te reste.",
@@ -1826,7 +1828,7 @@
                   ]
                 : [
                     "Aïe, ça dépasse",
-                    `Tu as dépensé ${eur(-sol - E)} de plus que tes revenus.`,
+                    `Tu as dépensé ${eur(-garde)} de plus que tes revenus.`,
                     "#ff3b5c",
                   ];
           const nd = new Date(Y, M + 1, 0).getDate();
@@ -1870,10 +1872,10 @@
  <div class="card" style="display:flex;gap:16px;align-items:center;background:linear-gradient(135deg,${sol >= 0 ? "#e6fbf3,#e9f5ff" : "#fff0ee,#fff6e6"})">
   <svg viewBox="0 0 120 140" width="92" height="108" aria-hidden="true" style="flex:none"><defs><clipPath id="jar"><path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z"/></clipPath><linearGradient id="liq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sol >= 0 ? "#1dd1a1" : "#ff9f43"}"/><stop offset="1" stop-color="${sol >= 0 ? "#3aa8ff" : "#ff5a5f"}"/></linearGradient></defs>
   <rect x="34" y="16" width="52" height="14" rx="5" fill="${lvl[2]}" opacity=".85"/><g clip-path="url(#jar)"><rect x="0" y="${132 - jarH}" width="120" height="${jarH + 4}" fill="url(#liq)" style="transition:all 1s"/><path d="M0 ${132 - jarH} q15 -6 30 0 t30 0 t30 0 t30 0 v6 H0z" fill="#fff" opacity=".35"/></g>
-  <path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z" fill="none" stroke="var(--ink)" stroke-width="4" opacity=".75"/><text x="60" y="88" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">${R ? Math.round(rate * 100) + "%" : "?"}</text></svg>
+  <path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z" fill="none" stroke="var(--ink)" stroke-width="4" opacity=".75"/><text x="60" y="88" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">${R - W > 0 ? Math.round(rate * 100) + "%" : "?"}</text></svg>
   <div class="grow"><div class="sub" style="font-weight:700">Solde du mois</div><div class="big" style="font-size:clamp(24px,7.5vw,36px);white-space:nowrap;color:${sol >= 0 ? "#0fa57c" : "var(--warn)"}">${sol >= 0 ? "+" : ""}${eur(sol)}</div><b style="color:${lvl[2]}">${lvl[0]}</b><div class="sub">${lvl[1]}</div></div></div>
  ${repCard(key, sol)}
- <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.length} dépense${dp.length > 1 ? "s" : ""}${E ? `, dont ${eur(E)} d'épargne` : ""}</div></div></div>
+ <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}${W ? `, dont ${eur(W)} repris sur l'épargne` : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.length} dépense${dp.length > 1 ? "s" : ""}${E ? `, dont ${eur(E)} d'épargne` : ""}</div></div></div>
  ${
    R + D
      ? `<div class="card"><b>Recettes vs dépenses</b><div style="display:flex;height:22px;border-radius:11px;overflow:hidden;margin-top:12px;background:var(--acc2)"><div style="width:${(R / (R + D)) * 100}%;background:linear-gradient(90deg,#1dd1a1,#3aa8ff)"></div><div style="width:${(D / (R + D)) * 100}%;background:linear-gradient(90deg,#ff9f43,#ff5a5f)"></div></div>
@@ -2064,6 +2066,70 @@
             };
         }
 
+        const epaRepris = (l) =>
+          l.filter((r) => r.epa).reduce((a, r) => a + r.montant, 0);
+        // Reprise : sort du livret et revient sur le compte courant
+        function repriseForm(r) {
+          r = r || {};
+          const old = r.id ? r : null;
+          if (!S.epa.length && !old) return versForm();
+          const perdu = old && !S.epa.some((e) => e.id === r.epa);
+          open(`<b style="font-size:20px">${old ? "Modifier la reprise" : "Reprendre de l'épargne"}</b><p class="muted">Le montant est retiré du livret et ajouté à ton compte courant.</p><form id="frp2"><label>Livret</label><select name="l">${perdu ? `<option value="${esc(r.epa)}" selected>Livret supprimé</option>` : ""}${S.epa.map((e) => `<option value="${esc(e.id)}" ${e.id === r.epa ? "selected" : ""}>${esc(e.nom)}</option>`).join("")}</select><div class="grid3"><div style="grid-column:span 2"><label>Montant (€)</label><input name="m" inputmode="decimal" required placeholder="100" value="${esc(r.montant ? String(r.montant).replace(".", ",") : "")}"></div><div><label>Date</label><input name="d" type="date" value="${esc(r.date || today())}"></div></div><div class="sub" id="rInfo" style="margin-top:12px;font-weight:700"></div><button class="btn" style="background:linear-gradient(135deg,#1dd1a1,#3aa8ff)">Enregistrer</button>${old ? '<button type="button" class="btn alt" id="rDel" style="color:var(--warn)">Supprimer</button>' : ""}</form>`);
+          const f = document.getElementById("frp2");
+          const calc = () => {
+            const e = S.epa.find((x) => x.id === f.l.value);
+            if (!e) return null;
+            const a = +e.solde || 0,
+              dispo = a + (old && old.epa === e.id ? old.montant : 0);
+            return { e, a, dispo, b: Math.round((dispo - num(f.m.value)) * 100) / 100 };
+          };
+          const info = () => {
+            const c = calc(),
+              el = document.getElementById("rInfo");
+            if (!c) return (el.textContent = "");
+            el.textContent =
+              c.b < 0
+                ? `Pas assez sur ${c.e.nom} : ${eur(c.dispo)} disponibles`
+                : `${c.e.nom} : ${eur(c.a)} → ${eur(c.b)}`;
+            el.style.color = c.b < 0 ? "var(--warn)" : "#0fa57c";
+          };
+          f.m.oninput = f.l.onchange = info;
+          info();
+          f.onsubmit = (ev) => {
+            ev.preventDefault();
+            const m = Math.round(num(f.m.value) * 100) / 100,
+              c = calc();
+            if (!(m > 0)) return toast("Indique un montant positif");
+            if (c && c.b < 0)
+              return toast(`Il n'y a que ${eur(c.dispo)} sur ce livret`, "#ff3b5c");
+            const o = {
+              ...(old || {}),
+              id: r.id || uid(),
+              nom: c ? "Repris sur " + c.e.nom : r.nom,
+              montant: m,
+              date: f.d.value || today(),
+              epa: f.l.value,
+            };
+            if (old) moveEpa(old.epa, old.montant);
+            moveEpa(o.epa, -m);
+            const i = S.rev.findIndex((x) => x.id === o.id);
+            i >= 0 ? (S.rev[i] = o) : S.rev.push(o);
+            save();
+            close();
+            render();
+            toast(`${eur(m)} repris sur ton épargne`, "#1dd1a1");
+          };
+          const del = document.getElementById("rDel");
+          if (del)
+            del.onclick = () => {
+              moveEpa(old.epa, old.montant);
+              S.rev = S.rev.filter((x) => x.id !== old.id);
+              save();
+              close();
+              render();
+            };
+        }
+
         function formDep(d) {
           if (d && d.epa) return versForm(d);
           d = d || {
@@ -2162,8 +2228,9 @@
         function addMenu() {
           open(`<div class="row"><b class="grow">Ajouter une dépense</b><select id="cur" style="width:50%">${S.suivis.map((s) => `<option value="${esc(s.id)}" ${s.id === S.cur ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></div>
  <button class="btn" id="scan" style="padding:24px">Scanner un ticket<br><span style="font-weight:500;font-size:14px">chaque article classé automatiquement</span></button>
- <div class="grid3"><button class="btn alt" id="gal">Galerie</button><button class="btn alt" id="pdf">PDF</button><button class="btn alt" id="man">À la main</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="arev" style="color:#0fa57c">+ Revenu</button><button class="btn alt" id="arec">Récurrente</button></div><button class="btn alt" id="aepa" style="color:#0fa57c">+ Épargne</button>`);
+ <div class="grid3"><button class="btn alt" id="gal">Galerie</button><button class="btn alt" id="pdf">PDF</button><button class="btn alt" id="man">À la main</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="arev" style="color:#0fa57c">+ Revenu</button><button class="btn alt" id="arec">Récurrente</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="aepa" style="color:#0fa57c">+ Épargne</button><button class="btn alt" id="repa">− Reprendre</button></div>`);
           document.getElementById("aepa").onclick = () => versForm();
+          document.getElementById("repa").onclick = () => repriseForm();
           document.getElementById("arev").onclick = () => revForm();
           document.getElementById("arec").onclick = () => recForm();
           document.getElementById("pdf").onclick = () =>
@@ -3554,6 +3621,10 @@
             epDetail(+t.dataset.epy);
             return;
           }
+          if (t.dataset.repr) {
+            repriseForm({ epa: t.dataset.repr });
+            return;
+          }
           if (t.dataset.vers) {
             versForm({ epa: t.dataset.vers });
             return;
@@ -3909,6 +3980,7 @@
           };
         }
         function revForm(r) {
+          if (r && r.epa) return repriseForm(r);
           r = r || { id: "", nom: "Salaire", montant: "", date: today() };
           open(`<b style="font-size:20px">${r.id ? "Modifier le revenu" : "Nouveau revenu"}</b><form id="fv"><label>Nom</label><input name="nom" required value="${esc(r.nom)}"><div class="grid3"><div style="grid-column:span 2"><label>Montant (€)</label><input name="m" inputmode="decimal" required value="${esc(r.montant)}"></div><div><label>Date</label><input name="d" type="date" value="${esc(r.date)}"></div></div>
  ${r.id ? "" : '<label class="row" style="color:var(--ink);font-size:15px"><input type="checkbox" name="rc" style="width:22px;box-shadow:none"> Chaque mois à cette date</label>'}<button class="btn" style="background:linear-gradient(135deg,#1dd1a1,#3aa8ff)">Enregistrer</button>${r.id ? '<button type="button" class="btn alt" id="rdel" style="color:var(--warn)">Supprimer</button>' : ""}</form>`);
