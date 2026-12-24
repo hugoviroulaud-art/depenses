@@ -3470,6 +3470,169 @@
           return `<div class="it" data-tk="${esc(t.id)}" style="cursor:pointer"><span class="ic" style="background:linear-gradient(135deg,var(--g1),var(--g2));color:#fff"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC.receipt}</svg></span>
  <div class="grow"><div class="nm">${esc(t.mag || "Ticket")}<span class="tag">${items.length} art.</span></div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString("fr-FR", { month: "short" })} · ${cats.map(esc).join(", ")}</div></div><div class="amt">${eur(tot)}</div></div>`;
         }
+        // Modifie un ticket enregistré : rien ne change tant qu'on n'enregistre pas
+        function editTicket(id) {
+          const t = S.tickets.find((x) => x.id === id);
+          if (!t) return;
+          const avant = S.dep.filter((d) => d.ticket === id);
+          const rem0 = -((t.info && t.info.remises) || []).reduce(
+            (a, r) => a + r.montant,
+            0,
+          );
+          const v = {
+            mag: t.mag || "",
+            date: t.date,
+            suivi: (avant[0] && avant[0].suivi) || t.suivi || S.cur,
+            rem: rem0 ? rem0.toFixed(2).replace(".", ",") : "",
+            items: avant.map((d) => ({ ...d, px: d.prix.toFixed(2).replace(".", ",") })),
+          };
+          const suivi0 = v.suivi;
+          const cats = (it) => {
+            const l = catsOf(it.suivi).filter((c) => !isEpa(c));
+            return it.cat && !l.includes(it.cat) ? [...l, it.cat] : l;
+          };
+          const remV = () => Math.round(Math.abs(num(v.rem)) * 100) / 100;
+          const draw = () => {
+            open(`<b style="font-size:20px">Modifier le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="em" value="${esc(v.mag)}"></div><div><label>Date</label><input id="ed" type="date" value="${esc(v.date)}"></div></div>
+ ${S.suivis.length > 1 ? `<label>Suivi</label><select id="es">${S.suivis.map((x) => `<option value="${esc(x.id)}" ${x.id === v.suivi ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</select>` : ""}
+ <label>Articles</label>${v.items
+   .map(
+     (it, i) =>
+       `<div class="it"><div class="grow"><input data-n="${i}" aria-label="Article" placeholder="Nom de l'article" value="${esc(it.nom)}"><select data-c="${i}" aria-label="Catégorie" style="margin-top:4px">${cats(
+         it,
+       )
+         .map(
+           (c) =>
+             `<option ${c === it.cat ? "selected" : ""}>${esc(c)}</option>`,
+         )
+         .join(
+           "",
+         )}</select></div><input data-p="${i}" aria-label="Prix" placeholder="0,00" value="${esc(it.px)}" style="width:84px;flex:none" inputmode="decimal"><button type="button" class="pill" data-x="${i}" aria-label="Retirer l'article" style="color:var(--warn);padding:8px 12px;flex:none">✕</button></div>`,
+   )
+   .join("")}
+ <button type="button" class="btn alt" id="ea">+ Ajouter un article</button>
+ <label>Remises (€)</label><input id="er" inputmode="decimal" placeholder="0,00" value="${esc(v.rem)}">
+ <div class="card row" style="margin:14px 0 90px"><b class="grow">Total du ticket</b><b class="amt" id="et" style="font-size:20px"></b></div>
+ <div style="position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom));margin:0 -16px -24px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%);z-index:2;display:flex;gap:10px"><button type="button" class="btn alt" id="ec" style="margin:0;flex:1">Annuler</button><button type="button" class="btn" id="eo" style="margin:0;flex:2">Enregistrer</button></div>`);
+            const $ = (x) => document.getElementById(x);
+            const total = () =>
+              ($("et").textContent = eur(
+                v.items.reduce((a, i) => a + num(i.px), 0) - remV(),
+              ));
+            total();
+            $("em").oninput = (e) => (v.mag = e.target.value);
+            $("ed").onchange = (e) => (v.date = e.target.value);
+            $("er").oninput = (e) => {
+              v.rem = e.target.value;
+              total();
+            };
+            if ($("es"))
+              $("es").onchange = (e) => {
+                v.suivi = e.target.value;
+                const l = catsOf(v.suivi);
+                v.items.forEach((it) => {
+                  it.suivi = v.suivi;
+                  if (!l.includes(it.cat)) it.cat = guess(it.nom, l);
+                });
+                draw();
+              };
+            sb.querySelectorAll("[data-n]").forEach(
+              (e) =>
+                (e.oninput = () => {
+                  const it = v.items[e.dataset.n];
+                  it.nom = e.value;
+                  if (it.neuf && !it.choisi) {
+                    it.cat = guess(it.nom, catsOf(it.suivi));
+                    const c = sb.querySelector(`[data-c="${e.dataset.n}"]`);
+                    c.value = it.cat;
+                  }
+                }),
+            );
+            sb.querySelectorAll("[data-c]").forEach(
+              (e) =>
+                (e.onchange = () => {
+                  v.items[e.dataset.c].cat = e.value;
+                  v.items[e.dataset.c].choisi = 1;
+                }),
+            );
+            sb.querySelectorAll("[data-p]").forEach(
+              (e) =>
+                (e.oninput = () => {
+                  v.items[e.dataset.p].px = e.value;
+                  total();
+                }),
+            );
+            sb.querySelectorAll("[data-x]").forEach(
+              (e) =>
+                (e.onclick = () => {
+                  v.items.splice(+e.dataset.x, 1);
+                  draw();
+                }),
+            );
+            $("ea").onclick = () => {
+              v.items.push({
+                id: uid(),
+                ts: Date.now(),
+                nom: "",
+                px: "",
+                qte: 1,
+                cat: catsOf(v.suivi)[0],
+                suivi: v.suivi,
+                neuf: 1,
+              });
+              draw();
+              const l = sb.querySelectorAll("[data-n]");
+              l[l.length - 1].focus();
+            };
+            $("ec").onclick = () => ticketDetail(id);
+            $("eo").onclick = () => {
+              // une ligne ajoutée puis laissée vide est ignorée
+              const l = v.items.filter(
+                (i) => !(i.neuf && !i.nom.trim() && !num(i.px)),
+              );
+              if (!l.length)
+                return toast(
+                  "Garde au moins un article, ou supprime le ticket",
+                  "#ff3b5c",
+                );
+              const mag = v.mag.trim(),
+                date = v.date || t.date;
+              const neufs = l.map(({ px, neuf, choisi, ...d }) => ({
+                ...d,
+                nom: d.nom.trim() || "Article",
+                prix: Math.round(num(px) * 100) / 100,
+                date,
+                mag,
+                ticket: id,
+              }));
+              const ix = S.dep.findIndex((d) => d.ticket === id);
+              const autres = S.dep.filter((d) => d.ticket !== id);
+              autres.splice(ix < 0 ? autres.length : ix, 0, ...neufs);
+              S.dep = autres;
+              t.mag = mag;
+              t.date = date;
+              if (v.suivi !== suivi0) t.suivi = v.suivi;
+              t.n = neufs.length;
+              const rm = remV();
+              if (Math.abs(rm - rem0) > 0.004)
+                t.info = {
+                  ...(t.info || {}),
+                  remises: rm ? [{ label: "Remise", montant: -rm }] : [],
+                };
+              t.total =
+                Math.round(
+                  (neufs.reduce((a, d) => a + d.prix, 0) - rm) * 100,
+                ) / 100;
+              save();
+              render();
+              ticketDetail(id);
+              sb.scrollTop = 0;
+              toast("Ticket modifié", "#1dd1a1");
+            };
+          };
+          draw();
+          sb.scrollTop = 0;
+        }
         function ticketDetail(id) {
           const t = S.tickets.find((x) => x.id === id);
           if (!t) return;
@@ -3480,13 +3643,14 @@
           );
           open(`<div class="hero" style="margin-bottom:6px"><div class="muted" style="font-weight:700">${pd(t.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</div><div style="font-size:22px;font-weight:800">${esc(t.mag || "Ticket")}</div><div class="big" style="font-size:44px">${eur(items.reduce((a, d) => a + d.prix, 0) + rem)}</div><div class="sub">${items.length} articles${rem ? " · " + eur(rem) + " de remises" : ""}</div></div>
  ${infoHtml(t.info)}<div class="card" style="margin:12px 0"><b>Articles</b>${items.map(item).join("") || '<p class="muted">Aucun article.</p>'}</div>
- <button class="btn alt" id="tkx" style="color:var(--warn)">Supprimer ce ticket</button><button class="btn alt" id="tkc">Fermer</button>`);
+ <button class="btn" id="tke">Modifier ce ticket</button><button class="btn alt" id="tkx" style="color:var(--warn)">Supprimer ce ticket</button><button class="btn alt" id="tkc">Fermer</button>`);
           sb.querySelectorAll("[data-e]").forEach(
             (e) =>
               (e.onclick = () =>
                 formDep(S.dep.find((d) => d.id === e.dataset.e))),
           );
           document.getElementById("tkc").onclick = close;
+          document.getElementById("tke").onclick = () => editTicket(id);
           document.getElementById("tkx").onclick = () => {
             S.dep = S.dep.filter((d) => d.ticket !== id);
             S.tickets = S.tickets.filter((x) => x.id !== id);
