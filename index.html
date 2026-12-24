@@ -954,6 +954,30 @@
           rev: [],
           bud: {},
         };
+        // Remise d'un ticket : une ligne négative, rangée dans sa plus grosse catégorie
+        function ligneRemise(t, items) {
+          const m = ((t.info && t.info.remises) || []).reduce(
+            (a, r) => a + r.montant,
+            0,
+          );
+          const l = items.filter((d) => !d.remise);
+          if (Math.abs(m) < 0.005 || !l.length) return null;
+          const c = {};
+          l.forEach((d) => (c[d.cat] = (c[d.cat] || 0) + d.prix));
+          return {
+            id: "rem-" + t.id,
+            ts: l[0].ts,
+            nom: "Remise",
+            prix: Math.round(m * 100) / 100,
+            qte: 1,
+            date: t.date,
+            cat: Object.keys(c).sort((a, b) => c[b] - c[a])[0],
+            suivi: l[0].suivi,
+            mag: t.mag || "",
+            ticket: t.id,
+            remise: 1,
+          };
+        }
         function norm_S(o) {
           o.rec = o.rec || [];
           o.rev = o.rev || [];
@@ -964,6 +988,14 @@
           o.tickets = o.tickets || [];
           o.suivis.forEach((x) => {
             if (!x.cats || !x.cats.length) x.cats = [...QCATS];
+          });
+          o.jourPaie = o.jourPaie || 27; // dernier jour à tenir avant le salaire suivant
+          o.tickets.forEach((t) => {
+            const l = o.dep.filter((d) => d.ticket === t.id);
+            if (!l.some((d) => d.remise)) {
+              const x = ligneRemise(t, l);
+              if (x) o.dep.splice(o.dep.indexOf(l[l.length - 1]) + 1, 0, x);
+            }
           });
           if (!o.epaCat) {
             // ajoute une seule fois la catégorie Épargne aux suivis du quotidien
@@ -1103,6 +1135,68 @@
           return `<svg viewBox="0 0 300 64" width="100%" height="80" preserveAspectRatio="none" style="margin-top:8px;overflow:visible"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#sg)" points="0,60 ${pts.join(" ")} ${lx[0]},60"/><polyline fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${pts.join(" ")}" vector-effect="non-scaling-stroke"/><circle cx="${lx[0]}" cy="${lx[1]}" r="5" fill="#fff"/></svg>`;
         }
 
+        const iso = (d) =>
+          d.getFullYear() +
+          "-" +
+          String(d.getMonth() + 1).padStart(2, "0") +
+          "-" +
+          String(d.getDate()).padStart(2, "0");
+        // Jusqu'à quand le dernier salaire doit tenir : le 27 du mois qui suit
+        function finPaie() {
+          const n = pd(today()),
+            j = S.jourPaie,
+            le = (y, m) =>
+              new Date(y, m, Math.min(j, new Date(y, m + 1, 0).getDate()));
+          const l = S.rev.filter(
+            (r) =>
+              !r.epa &&
+              r.date <= today() &&
+              r.date >= iso(new Date(n.getFullYear(), n.getMonth(), n.getDate() - 45)),
+          );
+          // le salaire = la dernière grosse recette, pas un petit remboursement
+          const max = Math.max(0, ...l.map((r) => r.montant));
+          const s = l
+            .filter((r) => r.montant >= max / 2)
+            .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+          if (s) {
+            const d = pd(s.date),
+              f = le(d.getFullYear(), d.getMonth() + 1);
+            if (iso(f) >= today()) return f;
+          }
+          const f = le(n.getFullYear(), n.getMonth());
+          return iso(f) >= today() ? f : le(n.getFullYear(), n.getMonth() + 1);
+        }
+        // Dépenses déjà prévues entre demain et la date donnée
+        function aVenir(fin) {
+          const t = today(),
+            f = iso(fin),
+            n = pd(t);
+          let a = S.dep
+            .filter((d) => d.date.slice(0, 7) > t.slice(0, 7) && d.date <= f)
+            .reduce((x, d) => x + d.prix, 0);
+          S.rec
+            .filter((r) => r.kind !== "rev")
+            .forEach((r) => {
+              for (let i = 0; i < 3; i++) {
+                const m = new Date(n.getFullYear(), n.getMonth() + i, 1),
+                  k = iso(m).slice(0, 7),
+                  dim = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate(),
+                  d = k + "-" + String(Math.min(r.jour, dim)).padStart(2, "0");
+                if (k >= r.start && d > t && d <= f && !(r.done || []).includes(k))
+                  a += r.prix;
+              }
+            });
+          return a;
+        }
+        function parJour(reste) {
+          const f = finPaie(),
+            av = aVenir(f),
+            dispo = reste - av,
+            j = Math.round((f - pd(today())) / 864e5) + 1,
+            q = f.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+          const x = av > 0 ? `<br>${eur(av)} de dépenses à venir déjà réservés` : "";
+          return `<div class="sub" id="pj" style="margin-top:2px">${dispo >= 0 ? `soit <b style="color:#fff">${eur(Math.floor((dispo / j) * 100) / 100)} par jour</b> jusqu'au ${q}` : `Il manque ${eur(-dispo)} pour tenir jusqu'au ${q}`}${x}</div>`;
+        }
         function vSuivis() {
           const m = mois(),
             tot = m.reduce((a, d) => a + d.prix, 0);
@@ -1117,13 +1211,14 @@
             rep = report(today().slice(0, 7)),
             avec = rv || rep, // sans revenu ni report, le reste est inconnu
             reste = rv + rep - tot,
-            nbD = `${m.length} dépense${m.length > 1 ? "s" : ""}`,
+            nM = m.filter((d) => !d.remise).length,
+            nbD = `${nM} dépense${nM > 1 ? "s" : ""}`,
             mis = epaMis(m)
               ? `dont ${eur(epaMis(m))} mis de côté`
               : "";
           const tuile = (t, v, x) =>
             `<div style="flex:1;min-width:0;background:#ffffff26;border-radius:14px;padding:8px 12px"><div class="sub">${t}</div><b>${v}</b>${x ? `<div class="sub">${x}</div>` : ""}</div>`;
-          return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">${avec ? "Reste à dépenser" : "Dépensé"} · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(avec ? reste : tot)}</div>${
+          return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">${avec ? "Reste à dépenser" : "Dépensé"} · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(avec ? reste : tot)}</div>${avec ? parJour(reste) : ""}${
             avec
               ? `<div class="row" style="margin-top:12px;gap:8px;align-items:stretch">${tuile("Déjà dépensé", eur(tot), mis || nbD)}${tuile("Revenus", eur(rv), rep ? `Report ${sgn(rep)}` : "")}</div>`
               : `<div class="sub">${nbD}${mis ? " · " + mis : ""}</div>`
@@ -1142,7 +1237,7 @@
            const all = S.dep.filter((d) => d.suivi === s.id),
              l = k === "projet" ? all : m.filter((d) => d.suivi === s.id),
              v = l.reduce((a, d) => a + d.prix, 0);
-           return `<div class="card" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="grow"><div class="nm">${esc(s.nom)}</div><div class="sub">${esc(s.type || "Suivi")} · ${all.length} dépenses${s.fin ? " · fin " + pd(s.fin).toLocaleDateString("fr-FR") : ""}</div></div><div class="amt">${eur(v)}</div><button class="pill" data-m="${esc(s.id)}" aria-label="Gérer" style="min-width:44px;padding:8px 12px">⋯</button></div>${s.budget ? `<div style="background:var(--acc2);border-radius:5px;margin-top:10px"><div class="bar" style="width:${Math.min(100, (v / s.budget) * 100)}%;${v > s.budget ? "background:var(--warn)" : ""}"></div></div><div class="sub" style="margin-top:4px">${eur(v)} sur ${eur(s.budget)} · ${v > s.budget ? "dépassé de " + eur(v - s.budget) : "reste " + eur(s.budget - v)}</div>` : ""}</div>`;
+           return `<div class="card" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="grow"><div class="nm">${esc(s.nom)}</div><div class="sub">${esc(s.type || "Suivi")} · ${all.filter((d) => !d.remise).length} dépenses${s.fin ? " · fin " + pd(s.fin).toLocaleDateString("fr-FR") : ""}</div></div><div class="amt">${eur(v)}</div><button class="pill" data-m="${esc(s.id)}" aria-label="Gérer" style="min-width:44px;padding:8px 12px">⋯</button></div>${s.budget ? `<div style="background:var(--acc2);border-radius:5px;margin-top:10px"><div class="bar" style="width:${Math.min(100, (v / s.budget) * 100)}%;${v > s.budget ? "background:var(--warn)" : ""}"></div></div><div class="sub" style="margin-top:4px">${eur(v)} sur ${eur(s.budget)} · ${v > s.budget ? "dépassé de " + eur(v - s.budget) : "reste " + eur(s.budget - v)}</div>` : ""}</div>`;
          })
          .join("")
      );
@@ -1179,7 +1274,7 @@
         function vHisto() {
           const l = filtered(),
             tot = l.reduce((a, d) => a + d.prix, 0);
-          let h = `<h1>Historique</h1><div class="hero"><div class="muted" style="font-weight:700">Total affiché</div><div class="big">${eur(tot)}</div><div class="sub">${l.length} dépenses</div></div>
+          let h = `<h1>Historique</h1><div class="hero"><div class="muted" style="font-weight:700">Total affiché</div><div class="big">${eur(tot)}</div><div class="sub">${l.filter((d) => !d.remise).length} dépenses</div></div>
  <div class="pills" style="margin-top:12px">${["date", "ajout", "montant"].map((k) => `<button class="pill ${sort === k ? "on" : ""}" data-sort="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}<button class="pill" id="tick">Tickets (${S.tickets.length})</button></div>
  <div class="row" style="margin-top:8px"><input id="q" placeholder="Rechercher…" value="${esc(q)}"><select id="fc" style="width:40%"><option value="">Toutes catégories</option>${[...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].map((c) => `<option ${c === fCat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>`;
           if (!l.length)
@@ -1875,7 +1970,7 @@
   <path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z" fill="none" stroke="var(--ink)" stroke-width="4" opacity=".75"/><text x="60" y="88" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">${R - W > 0 ? Math.round(rate * 100) + "%" : "?"}</text></svg>
   <div class="grow"><div class="sub" style="font-weight:700">Solde du mois</div><div class="big" style="font-size:clamp(24px,7.5vw,36px);white-space:nowrap;color:${sol >= 0 ? "#0fa57c" : "var(--warn)"}">${sol >= 0 ? "+" : ""}${eur(sol)}</div><b style="color:${lvl[2]}">${lvl[0]}</b><div class="sub">${lvl[1]}</div></div></div>
  ${repCard(key, sol)}
- <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}${W ? `, dont ${eur(W)} repris sur l'épargne` : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.length} dépense${dp.length > 1 ? "s" : ""}${E ? `, dont ${eur(E)} d'épargne` : ""}</div></div></div>
+ <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}${W ? `, dont ${eur(W)} repris sur l'épargne` : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.filter((d) => !d.remise).length} dépense${dp.length > 1 ? "s" : ""}${E ? `, dont ${eur(E)} d'épargne` : ""}</div></div></div>
  ${
    R + D
      ? `<div class="card"><b>Recettes vs dépenses</b><div style="display:flex;height:22px;border-radius:11px;overflow:hidden;margin-top:12px;background:var(--acc2)"><div style="width:${(R / (R + D)) * 100}%;background:linear-gradient(90deg,#1dd1a1,#3aa8ff)"></div><div style="width:${(D / (R + D)) * 100}%;background:linear-gradient(90deg,#ff9f43,#ff5a5f)"></div></div>
@@ -2132,6 +2227,7 @@
 
         function formDep(d) {
           if (d && d.epa) return versForm(d);
+          if (d && d.remise) return editTicket(d.ticket);
           d = d || {
             id: "",
             nom: "",
@@ -2221,6 +2317,11 @@
             };
         }
         function pruneTickets() {
+          // une remise seule n'a plus de sens sans ses articles
+          const vrais = new Set(
+            S.dep.filter((d) => !d.remise).map((d) => d.ticket),
+          );
+          S.dep = S.dep.filter((d) => !d.remise || vrais.has(d.ticket));
           const ids = new Set(S.dep.map((d) => d.ticket));
           S.tickets = S.tickets.filter((t) => ids.has(t.id));
         }
@@ -3152,6 +3253,11 @@
                 info: t.info || null,
                 suivi: S.cur,
               });
+              const lr = ligneRemise(
+                S.tickets[S.tickets.length - 1],
+                S.dep.filter((d) => d.ticket === tid),
+              );
+              if (lr) S.dep.push(lr);
               save();
               close();
               view = "histo";
@@ -3459,22 +3565,17 @@
             : "";
         }
         function tkRow(t, items) {
-          const tot =
-            items.reduce((a, d) => a + d.prix, 0) +
-            ((t.info && t.info.remises) || []).reduce(
-              (a, r) => a + r.montant,
-              0,
-            );
+          const tot = items.reduce((a, d) => a + d.prix, 0);
           const dt = pd(t.date);
           const cats = [...new Set(items.map((d) => d.cat))].slice(0, 4);
           return `<div class="it" data-tk="${esc(t.id)}" style="cursor:pointer"><span class="ic" style="background:linear-gradient(135deg,var(--g1),var(--g2));color:#fff"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC.receipt}</svg></span>
- <div class="grow"><div class="nm">${esc(t.mag || "Ticket")}<span class="tag">${items.length} art.</span></div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString("fr-FR", { month: "short" })} · ${cats.map(esc).join(", ")}</div></div><div class="amt">${eur(tot)}</div></div>`;
+ <div class="grow"><div class="nm">${esc(t.mag || "Ticket")}<span class="tag">${items.filter((d) => !d.remise).length} art.</span></div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString("fr-FR", { month: "short" })} · ${cats.map(esc).join(", ")}</div></div><div class="amt">${eur(tot)}</div></div>`;
         }
         // Modifie un ticket enregistré : rien ne change tant qu'on n'enregistre pas
         function editTicket(id) {
           const t = S.tickets.find((x) => x.id === id);
           if (!t) return;
-          const avant = S.dep.filter((d) => d.ticket === id);
+          const avant = S.dep.filter((d) => d.ticket === id && !d.remise);
           const rem0 = -((t.info && t.info.remises) || []).reduce(
             (a, r) => a + r.montant,
             0,
@@ -3608,7 +3709,6 @@
               const ix = S.dep.findIndex((d) => d.ticket === id);
               const autres = S.dep.filter((d) => d.ticket !== id);
               autres.splice(ix < 0 ? autres.length : ix, 0, ...neufs);
-              S.dep = autres;
               t.mag = mag;
               t.date = date;
               if (v.suivi !== suivi0) t.suivi = v.suivi;
@@ -3619,6 +3719,9 @@
                   ...(t.info || {}),
                   remises: rm ? [{ label: "Remise", montant: -rm }] : [],
                 };
+              const lr = ligneRemise(t, neufs);
+              if (lr) autres.splice(autres.indexOf(neufs[neufs.length - 1]) + 1, 0, lr);
+              S.dep = autres;
               t.total =
                 Math.round(
                   (neufs.reduce((a, d) => a + d.prix, 0) - rm) * 100,
@@ -3641,7 +3744,7 @@
             (a, r) => a + r.montant,
             0,
           );
-          open(`<div class="hero" style="margin-bottom:6px"><div class="muted" style="font-weight:700">${pd(t.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</div><div style="font-size:22px;font-weight:800">${esc(t.mag || "Ticket")}</div><div class="big" style="font-size:44px">${eur(items.reduce((a, d) => a + d.prix, 0) + rem)}</div><div class="sub">${items.length} articles${rem ? " · " + eur(rem) + " de remises" : ""}</div></div>
+          open(`<div class="hero" style="margin-bottom:6px"><div class="muted" style="font-weight:700">${pd(t.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</div><div style="font-size:22px;font-weight:800">${esc(t.mag || "Ticket")}</div><div class="big" style="font-size:44px">${eur(items.reduce((a, d) => a + d.prix, 0))}</div><div class="sub">${items.filter((d) => !d.remise).length} articles${rem ? " · " + eur(rem) + " de remises" : ""}</div></div>
  ${infoHtml(t.info)}<div class="card" style="margin:12px 0"><b>Articles</b>${items.map(item).join("") || '<p class="muted">Aucun article.</p>'}</div>
  <button class="btn" id="tke">Modifier ce ticket</button><button class="btn alt" id="tkx" style="color:var(--warn)">Supprimer ce ticket</button><button class="btn alt" id="tkc">Fermer</button>`);
           sb.querySelectorAll("[data-e]").forEach(
@@ -3667,7 +3770,7 @@
                     .reverse()
                     .map(
                       (t) =>
-                        `<div class="it" data-tk="${esc(t.id)}" style="cursor:pointer"><div class="grow"><div class="nm">${esc(t.mag || "Ticket")}</div><div class="sub">${pd(t.date).toLocaleDateString("fr-FR")} · ${S.dep.filter((d) => d.ticket === t.id).length} articles</div></div><div class="amt">${eur(S.dep.filter((d) => d.ticket === t.id).reduce((a, d) => a + d.prix, 0) + ((t.info && t.info.remises) || []).reduce((a, r) => a + r.montant, 0))}</div></div>`,
+                        `<div class="it" data-tk="${esc(t.id)}" style="cursor:pointer"><div class="grow"><div class="nm">${esc(t.mag || "Ticket")}</div><div class="sub">${pd(t.date).toLocaleDateString("fr-FR")} · ${S.dep.filter((d) => d.ticket === t.id && !d.remise).length} articles</div></div><div class="amt">${eur(S.dep.filter((d) => d.ticket === t.id).reduce((a, d) => a + d.prix, 0))}</div></div>`,
                     )
                     .join("")
                 : '<p class="muted">Aucun ticket scanné pour l\'instant.</p>'
