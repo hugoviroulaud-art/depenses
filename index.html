@@ -1982,8 +1982,114 @@
  ${cats.length ? `<div class="card"><b>Où sont partis tes ${eur(D)}</b>${cats.map(([c, v]) => `<div class="row" style="padding:7px 0">${chip(c, 34)}<div class="grow"><div class="row"><span class="grow" style="font-size:15px">${esc(c)}</span><b class="amt">${eur(v)}</b></div><div style="height:8px;border-radius:4px;background:var(--acc2);margin-top:4px"><div style="height:8px;border-radius:4px;width:${(v / cats[0][1]) * 100}%;background:${cc(c)}"></div></div></div></div>`).join("")}</div>` : ""}
  <div class="card"><div class="row"><b class="grow">Ton année ${Y}</b><span class="sub">Touche un mois</span></div><div style="display:flex;gap:4px;align-items:flex-end;height:120px;margin-top:12px">${yr.map(([r, d], i) => `<button data-bmo="${i}" aria-label="${new Date(Y, i, 1).toLocaleDateString("fr-FR", { month: "long" })} : recettes ${eur(r)}, dépenses ${eur(d)}" style="flex:1;min-width:0;background:${i === M ? "var(--acc2)" : "none"};border:0;border-radius:8px;padding:2px 0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;font:inherit;color:inherit"><div style="display:flex;gap:1px;align-items:flex-end;justify-content:center;height:90px"><div style="width:40%;height:${r ? Math.max(3, (r / ym) * 90) : 2}px;background:#1dd1a1;border-radius:3px"></div><div style="width:40%;height:${d ? Math.max(3, (d / ym) * 90) : 2}px;background:#ff5a5f;border-radius:3px"></div></div><div class="sub" style="${i === M ? "color:var(--acc);font-weight:800" : ""}">${"jfmamjjasond"[i]}</div></button>`).join("")}</div></div>`;
         }
+        // Bilan de l'année : dépenses d'un côté, argent mis de côté de l'autre.
+        // Les reports et les reprises d'épargne ne comptent pas comme des revenus.
+        function vAnnee() {
+          const Y = anc.getFullYear(),
+            auj = today(),
+            enCours = Y === +auj.slice(0, 4);
+          const somme = (l, k) => l.reduce((a, x) => a + x[k], 0);
+          const an = (l, y) => l.filter((x) => +x.date.slice(0, 4) === y);
+          const mo = (x) => +x.date.slice(5, 7) - 1;
+          const dep = an(S.dep, Y),
+            rev = an(S.rev, Y),
+            vrai = dep.filter((d) => !isEpa(d.cat)),
+            D = somme(vrai, "prix"),
+            V = epaMis(dep),
+            W = epaRepris(rev),
+            N = V - W,
+            R = somme(rev, "montant") - W;
+          const nav = `<div class="row" style="margin:6px 0 10px"><button class="pill" data-an="-1" aria-label="Année précédente">‹</button><b class="grow" style="text-align:center;font-size:18px">Année ${Y}</b><button class="pill" data-an="1" aria-label="Année suivante">›</button></div>`;
+          if (!dep.length && !rev.length)
+            return (
+              nav +
+              `<div class="card muted">Rien n'est noté en ${Y}.</div>`
+            );
+          const nomM = (i, f) =>
+            new Date(Y, i, 1).toLocaleDateString("fr-FR", { month: f });
+          const M = Array.from({ length: 12 }, (_, i) => {
+            const d = dep.filter((x) => mo(x) === i),
+              rv = rev.filter((x) => mo(x) === i),
+              w = epaRepris(rv);
+            return {
+              d: somme(d.filter((x) => !isEpa(x.cat)), "prix"),
+              e: epaMis(d) - w,
+              r: somme(rv, "montant") - w,
+              ok: d.length + rv.length > 0,
+            };
+          });
+          // moyenne : du 1er mois noté jusqu'à aujourd'hui (ou décembre)
+          const m1 = M.findIndex((x) => x.ok),
+            m2 = Math.max(
+              enCours ? +auj.slice(5, 7) - 1 : 0,
+              M.reduce((a, x, i) => (x.ok ? i : a), 0),
+            ),
+            nb = m2 - m1 + 1;
+          const mx = Math.max(1, ...M.map((x) => x.d + Math.max(0, x.e)));
+          const by = {};
+          vrai.forEach((d) => (by[d.cat] = (by[d.cat] || 0) + d.prix));
+          const cats = Object.entries(by).sort((a, b) => b[1] - a[1]);
+          const liv = {};
+          const L = (id) => (liv[id || ""] = liv[id || ""] || { v: 0, w: 0 });
+          dep.filter((d) => isEpa(d.cat)).forEach((d) => (L(d.epa).v += d.prix));
+          rev.filter((x) => x.epa).forEach((x) => (L(x.epa).w += x.montant));
+          const nomL = (id) =>
+            !id
+              ? "Sans livret précisé"
+              : (S.epa.find((e) => e.id === id) || { nom: "Livret supprimé" }).nom;
+          // comparaison à la même période de l'année d'avant
+          const lim = enCours ? auj.slice(5) : "12-31";
+          const prec = an(S.dep, Y - 1).filter(
+              (d) => !isEpa(d.cat) && d.date.slice(5) <= lim,
+            ),
+            P = somme(prec, "prix"),
+            Dl = somme(
+              vrai.filter((d) => d.date.slice(5) <= lim),
+              "prix",
+            );
+          const cmp =
+            P > 0
+              ? `<div class="sub" style="margin-top:4px">${eur(Math.abs(Dl - P))} de ${Dl > P ? "plus" : "moins"} qu'en ${Y - 1}${enCours ? " à la même date" : ""}</div>`
+              : "";
+          const kpi = (t, v, c, x) =>
+            `<div class="card" style="border-top:5px solid ${c}"><div class="sub">${t}</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:${c}">${v}</div><div class="sub">${x}</div></div>`;
+          const vert = "#0fa57c";
+          return `${nav}
+ <div class="hero" style="margin-bottom:12px"><div class="muted" style="font-weight:700">Dépensé en ${Y}</div><div class="big">${eur(D)}</div><div class="sub">soit ${eur(D / nb)} par mois en moyenne${nb < 12 ? ` (sur ${nb} mois)` : ""}</div>${cmp}</div>
+ <div class="kpi">${kpi("Mis de côté", eur(N), N < 0 ? "var(--warn)" : vert, W ? `${eur(V)} versés, ${eur(W)} repris` : R > 0 && N > 0 ? `${Math.round((N / R) * 100)} % de tes revenus` : "versements sur tes livrets")}${kpi("Revenus", eur(R), "#3a8fe0", "sans les reports")}</div>
+ <div class="card"><div class="row"><b class="grow">Mois par mois</b><span class="sub">Touche un mois</span></div><div style="display:flex;gap:4px;margin-top:12px">${M.map(
+   (x, i) => {
+     const h = (v) => (v > 0 ? Math.max(3, (v / mx) * 110) : 0);
+     return `<button data-anm="${i}" aria-label="${nomM(i, "long")} : dépenses ${eur(x.d)}, mis de côté ${eur(x.e)}" style="flex:1;min-width:0;background:none;border:0;padding:2px 0;cursor:pointer;font:inherit;color:inherit"><div style="height:116px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px">${x.e > 0 ? `<div style="width:70%;height:${h(x.e)}px;background:#1dd1a1;border-radius:3px"></div>` : ""}<div style="width:70%;height:${h(x.d) || 2}px;background:${x.d > 0 ? "#ff5a5f" : "var(--acc2)"};border-radius:3px"></div></div><div class="sub" style="font-size:11px;text-align:center;margin-top:4px">${nomM(i, "narrow")}</div></button>`;
+   },
+ ).join("")}</div><div class="sub" style="text-align:center;margin-top:8px"><span style="color:var(--acc);font-weight:800">■ dépenses</span> · <span style="color:${vert};font-weight:800">■ mis de côté</span></div>
+ ${M.map((x, i) =>
+   x.ok
+     ? `<button data-anm="${i}" class="row" style="width:100%;background:none;border:0;border-top:1px solid var(--line);padding:10px 0;font:inherit;color:inherit;text-align:left;cursor:pointer;margin-top:${i === m1 ? 12 : 0}px"><span class="grow" style="text-transform:capitalize;font-weight:700">${nomM(i, "long")}</span><span style="text-align:right"><b class="amt">${eur(x.d)}</b>${Math.abs(x.e) >= 0.01 ? `<br><span class="sub" style="color:${x.e < 0 ? "var(--warn)" : vert}">${x.e > 0 ? eur(x.e) + " mis de côté" : eur(-x.e) + " repris"}</span>` : ""}</span></button>`
+     : "",
+ ).join("")}</div>
+ <div class="card"><b>Ton épargne en ${Y}</b>${
+   Object.keys(liv).length
+     ? Object.entries(liv)
+         .sort((a, b) => b[1].v - b[1].w - (a[1].v - a[1].w))
+         .map(
+           ([id, x]) =>
+             `<div class="row" style="padding:10px 0 0"><div class="grow"><b>${esc(nomL(id))}</b>${x.w ? `<div class="sub">${eur(x.v)} versés · ${eur(x.w)} repris</div>` : ""}</div><b class="amt" style="color:${x.v < x.w ? "var(--warn)" : vert}">${sgn(x.v - x.w)}</b></div>`,
+         )
+         .join("")
+     : `<p class="muted" style="margin:8px 0 0">Aucun versement noté cette année.</p>`
+ }<p class="sub" style="margin:12px 0 0">Compte les versements et reprises notés dans l'app, sans les intérêts ni les soldes modifiés à la main.</p></div>
+ ${cats.length ? `<div class="card"><b>Où sont partis tes ${eur(D)}</b>${cats.map(([c, v]) => `<div class="row" style="padding:7px 0">${chip(c, 34)}<div class="grow"><div class="row"><span class="grow" style="font-size:15px">${esc(c)}</span><b class="amt">${eur(v)}</b><span class="sub" style="width:40px;text-align:right">${D > 0 ? Math.round((v / D) * 100) : 0} %</span></div><div style="height:8px;border-radius:4px;background:var(--acc2);margin-top:4px"><div style="height:8px;border-radius:4px;width:${Math.max(0, (v / Math.max(0.01, cats[0][1])) * 100)}%;background:${cc(c)}"></div></div></div></div>`).join("")}</div>` : ""}`;
+        }
+        // l'onglet choisi reste visible même s'il est au bout de la rangée
+        function voirOnglet() {
+          const on = document.querySelector("[data-st].on");
+          if (on) on.parentNode.scrollLeft = on.offsetLeft - 60;
+        }
         function vStats() {
-          const tabs = `<div class="pills" style="margin-bottom:4px"><button class="pill ${stTab === "bilan" ? "on" : ""}" data-st="bilan">Bilan du mois</button><button class="pill ${stTab === "epargne" ? "on" : ""}" data-st="epargne">Épargne</button><button class="pill ${stTab === "graph" ? "on" : ""}" data-st="graph">Graphiques</button><button class="pill ${stTab === "conseil" ? "on" : ""}" data-st="conseil">Conseils pour économiser</button></div>`;
+          const tabs = `<div class="pills" style="margin-bottom:4px"><button class="pill ${stTab === "bilan" ? "on" : ""}" data-st="bilan">Bilan du mois</button><button class="pill ${stTab === "epargne" ? "on" : ""}" data-st="epargne">Épargne</button><button class="pill ${stTab === "graph" ? "on" : ""}" data-st="graph">Graphiques</button><button class="pill ${stTab === "conseil" ? "on" : ""}" data-st="conseil">Conseils pour économiser</button><button class="pill ${stTab === "annee" ? "on" : ""}" data-st="annee">Bilan de l'année</button></div>`;
+          if (stTab === "annee")
+            return `<h1>Statistiques</h1>` + tabs + vAnnee();
           if (stTab === "conseil")
             return `<h1>Statistiques</h1>` + tabs + vConseils();
           if (stTab === "bilan")
@@ -3950,6 +4056,20 @@
             render();
             return;
           }
+          if (t.dataset.an) {
+            // on garde le mois, seule l'année change
+            anc = new Date(anc.getFullYear() + +t.dataset.an, anc.getMonth(), 1);
+            render();
+            voirOnglet();
+            return;
+          }
+          if (t.dataset.anm) {
+            anc = new Date(anc.getFullYear(), +t.dataset.anm, 1);
+            stTab = "bilan";
+            render();
+            scrollTo(0, 0);
+            return;
+          }
           if (t.dataset.bmo) {
             anc = new Date(anc.getFullYear(), +t.dataset.bmo, 1);
             render();
@@ -3987,6 +4107,7 @@
           if (t.dataset.st) {
             stTab = t.dataset.st;
             render();
+            voirOnglet();
             return;
           }
           if (t.dataset.m) {
