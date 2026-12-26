@@ -756,6 +756,12 @@
             .replace(/[\u0300-\u036f]/g, "");
         const EPC_NOM = "Épargne";
         const isEpa = (c) => norm(c || "") === "epargne";
+        // 2e compte : Boursorama. d.cpt = opération sur ce compte,
+        // d.vir = virement entre les deux comptes (ni dépense ni revenu réel)
+        const BO = "Boursorama",
+          VIR_NOM = "Virement Boursorama";
+        const isVir = (c) => norm(c || "") === "virement boursorama";
+        const special = (c) => isEpa(c) || isVir(c);
         const kwOf = (c) => {
           const n = norm(c);
           let k = [];
@@ -764,6 +770,7 @@
           return k;
         };
         const IC = {
+          swap: '<path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/>',
           piggy:
             '<path d="M19 8a7 7 0 0 0-13.5 2.5c0 2.5 1.5 4.5 3.5 5.5v2h6v-2c1-.5 2-1.4 2.6-2.5H20v-3h-1.2A7 7 0 0 0 19 8z"/><circle cx="14" cy="9" r=".6"/>',
           cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/>',
@@ -809,6 +816,7 @@
         };
         const ICR = [
           ["epargne", "piggy"],
+          ["virement", "swap"],
           ["voiture|transport|deplacement|billet", "car"],
           ["courses|achat", "" + "cart"],
           ["resto|repas|traiteur|cantine", "fork"],
@@ -976,6 +984,7 @@
             mag: t.mag || "",
             ticket: t.id,
             remise: 1,
+            ...(l[0].cpt ? { cpt: l[0].cpt } : {}),
           };
         }
         function norm_S(o) {
@@ -1004,6 +1013,14 @@
                 x.cats = [...x.cats, EPC_NOM];
             });
             o.epaCat = 1;
+          }
+          o.bo = o.bo || { base: 0, ok: 0 }; // solde de départ Boursorama
+          if (!o.virCat) {
+            o.suivis.forEach((x) => {
+              if ((x.kind || "quot") === "quot" && !x.cats.some(isVir))
+                x.cats = [...x.cats, VIR_NOM];
+            });
+            o.virCat = 1;
           }
           if (!o.suivis.some((x) => x.id === o.cur)) o.cur = o.suivis[0].id;
           return o;
@@ -1037,10 +1054,10 @@
 
         function soldeMois(k) {
           const R = S.rev
-            .filter((r) => r.date.slice(0, 7) === k)
+            .filter((r) => !r.cpt && r.date.slice(0, 7) === k)
             .reduce((a, r) => a + r.montant, 0);
           const D = S.dep
-            .filter((d) => d.date.slice(0, 7) === k)
+            .filter((d) => !d.cpt && d.date.slice(0, 7) === k)
             .reduce((a, d) => a + d.prix, 0);
           return [R, D];
         }
@@ -1150,6 +1167,8 @@
           const l = S.rev.filter(
             (r) =>
               !r.epa &&
+              !r.vir &&
+              !r.cpt &&
               r.date <= today() &&
               r.date >= iso(new Date(n.getFullYear(), n.getMonth(), n.getDate() - 45)),
           );
@@ -1172,10 +1191,10 @@
             f = iso(fin),
             n = pd(t);
           let a = S.dep
-            .filter((d) => d.date.slice(0, 7) > t.slice(0, 7) && d.date <= f)
+            .filter((d) => !d.cpt && d.date.slice(0, 7) > t.slice(0, 7) && d.date <= f)
             .reduce((x, d) => x + d.prix, 0);
           S.rec
-            .filter((r) => r.kind !== "rev")
+            .filter((r) => r.kind !== "rev" && !r.cpt)
             .forEach((r) => {
               for (let i = 0; i < 3; i++) {
                 const m = new Date(n.getFullYear(), n.getMonth() + i, 1),
@@ -1198,7 +1217,8 @@
           return `<div class="sub" id="pj" style="margin-top:2px">${dispo >= 0 ? `soit <b style="color:#fff">${eur(Math.floor((dispo / j) * 100) / 100)} par jour</b> jusqu'au ${q}` : `Il manque ${eur(-dispo)} pour tenir jusqu'au ${q}`}${x}</div>`;
         }
         function vSuivis() {
-          const m = mois(),
+          const tous = mois(),
+            m = tous.filter((d) => !d.cpt),
             tot = m.reduce((a, d) => a + d.prix, 0);
           const nd = new Date(
             new Date().getFullYear(),
@@ -1206,16 +1226,19 @@
             0,
           ).getDate();
           const rv = S.rev
-              .filter((r) => r.date.slice(0, 7) === today().slice(0, 7))
+              .filter((r) => !r.cpt && r.date.slice(0, 7) === today().slice(0, 7))
               .reduce((a, r) => a + r.montant, 0),
             rep = report(today().slice(0, 7)),
             avec = rv || rep, // sans revenu ni report, le reste est inconnu
             reste = rv + rep - tot,
             nM = m.filter((d) => !d.remise).length,
             nbD = `${nM} dépense${nM > 1 ? "s" : ""}`,
-            mis = epaMis(m)
-              ? `dont ${eur(epaMis(m))} mis de côté`
-              : "";
+            vo = virs(m, "prix"),
+            det = [
+              epaMis(m) ? `${eur(epaMis(m))} mis de côté` : "",
+              vo ? `${eur(vo)} virés` : "",
+            ].filter(Boolean),
+            mis = det.length ? "dont " + det.join(" et ") : "";
           const tuile = (t, v, x) =>
             `<div style="flex:1;min-width:0;background:#ffffff26;border-radius:14px;padding:8px 12px"><div class="sub">${t}</div><b>${v}</b>${x ? `<div class="sub">${x}</div>` : ""}</div>`;
           return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">${avec ? "Reste à dépenser" : "Dépensé"} · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(avec ? reste : tot)}</div>${avec ? parJour(reste) : ""}${
@@ -1234,8 +1257,8 @@
        `<div class="mh"><span>${t.toUpperCase()}</span></div>` +
        ss
          .map((s) => {
-           const all = S.dep.filter((d) => d.suivi === s.id),
-             l = k === "projet" ? all : m.filter((d) => d.suivi === s.id),
+           const all = S.dep.filter((d) => d.suivi === s.id && !d.vir),
+             l = k === "projet" ? all : tous.filter((d) => d.suivi === s.id && !d.vir),
              v = l.reduce((a, d) => a + d.prix, 0);
            return `<div class="card" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="grow"><div class="nm">${esc(s.nom)}</div><div class="sub">${esc(s.type || "Suivi")} · ${all.filter((d) => !d.remise).length} dépenses${s.fin ? " · fin " + pd(s.fin).toLocaleDateString("fr-FR") : ""}</div></div><div class="amt">${eur(v)}</div><button class="pill" data-m="${esc(s.id)}" aria-label="Gérer" style="min-width:44px;padding:8px 12px">⋯</button></div>${s.budget ? `<div style="background:var(--acc2);border-radius:5px;margin-top:10px"><div class="bar" style="width:${Math.min(100, (v / s.budget) * 100)}%;${v > s.budget ? "background:var(--warn)" : ""}"></div></div><div class="sub" style="margin-top:4px">${eur(v)} sur ${eur(s.budget)} · ${v > s.budget ? "dépassé de " + eur(v - s.budget) : "reste " + eur(s.budget - v)}</div>` : ""}</div>`;
          })
@@ -1243,8 +1266,8 @@
      );
    })
    .join("")}
- <button class="card row" id="goEpa" style="width:100%;border:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer;background:linear-gradient(135deg,light-dark(#e6fbf3,#123b32),light-dark(#e9f5ff,#172f45))"><span class="ic" style="background:#1dd1a1;color:#fff;font-size:22px">€</span><span class="grow"><b>Mon épargne</b><br><span class="sub">${S.epa.length ? eur(S.epa.reduce((a, e) => a + (+e.solde || 0), 0)) + " · voir mes projections 1, 5, 10 ans" : "Ajoute tes livrets et vois leur évolution"}</span></span><span class="muted">›</span></button>${budCard()}${(() => {
-   const rv = S.rev.filter((r) => r.date.slice(0, 7) === today().slice(0, 7));
+ <button class="card row" id="goEpa" style="width:100%;border:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer;background:linear-gradient(135deg,light-dark(#e6fbf3,#123b32),light-dark(#e9f5ff,#172f45))"><span class="ic" style="background:#1dd1a1;color:#fff;font-size:22px">€</span><span class="grow"><b>Mon épargne</b><br><span class="sub">${S.epa.length ? eur(S.epa.reduce((a, e) => a + (+e.solde || 0), 0)) + " · voir mes projections 1, 5, 10 ans" : "Ajoute tes livrets et vois leur évolution"}</span></span><span class="muted">›</span></button>${boCard()}${budCard()}${(() => {
+   const rv = S.rev.filter((r) => !r.cpt && r.date.slice(0, 7) === today().slice(0, 7));
    return `<div class="card"><div class="row"><b class="grow">Revenus du mois</b><button class="pill" id="addRev">+ Ajouter</button></div>${repLigne(today().slice(0, 7))}${rv.length ? rv.map((r) => `<div class="it" data-rv="${esc(r.id)}" style="cursor:pointer"><span class="ic" style="background:#1dd1a122;color:#0fa57c;font-size:20px">+</span><div class="grow"><div class="nm">${esc(r.nom)}${r.rec ? '<span class="tag">mensuel</span>' : ""}</div><div class="sub">${pd(r.date).toLocaleDateString("fr-FR")}</div></div><div class="amt" style="color:#0fa57c">+${eur(r.montant)}</div></div>`).join("") : '<p class="muted">Ajoute ton salaire ou tes aides pour voir ce qu\'il te reste à dépenser.</p>'}</div>`;
  })()}<button class="btn alt" id="newS">+ Nouveau suivi</button>`;
         }
@@ -1269,12 +1292,13 @@
         }
         function item(d) {
           const dt = pd(d.date);
-          return `<div class="it" data-e="${esc(d.id)}" style="cursor:pointer">${chip(d.cat)}<div class="grow"><div class="nm">${esc(d.nom)}${d.qte > 1 ? `<span class="tag">×${d.qte}</span>` : ""}</div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString("fr-FR", { month: "short" })} · ${esc(d.cat)}${d.mag ? " · " + esc(d.mag) : ""}</div></div><div class="amt">${eur(d.prix)}</div></div>`;
+          return `<div class="it" data-e="${esc(d.id)}" style="cursor:pointer">${chip(d.cat)}<div class="grow"><div class="nm">${esc(d.nom)}${d.qte > 1 ? `<span class="tag">×${d.qte}</span>` : ""}</div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString("fr-FR", { month: "short" })} · ${esc(d.cat)}${d.cpt ? " · " + BO : ""}${d.mag ? " · " + esc(d.mag) : ""}</div></div><div class="amt">${eur(d.prix)}</div></div>`;
         }
         function vHisto() {
           const l = filtered(),
-            tot = l.reduce((a, d) => a + d.prix, 0);
-          let h = `<h1>Historique</h1><div class="hero"><div class="muted" style="font-weight:700">Total affiché</div><div class="big">${eur(tot)}</div><div class="sub">${l.filter((d) => !d.remise).length} dépenses</div></div>
+            lv = l.filter((d) => !d.vir), // un virement n'est pas une dépense
+            tot = (lv.length ? lv : l).reduce((a, d) => a + d.prix, 0);
+          let h = `<h1>Historique</h1><div class="hero"><div class="muted" style="font-weight:700">Total affiché</div><div class="big">${eur(tot)}</div><div class="sub">${(lv.length ? lv : l).filter((d) => !d.remise).length} dépenses</div></div>
  <div class="pills" style="margin-top:12px">${["date", "ajout", "montant"].map((k) => `<button class="pill ${sort === k ? "on" : ""}" data-sort="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}<button class="pill" id="tick">Tickets (${S.tickets.length})</button></div>
  <div class="row" style="margin-top:8px"><input id="q" placeholder="Rechercher…" value="${esc(q)}"><select id="fc" style="width:40%"><option value="">Toutes catégories</option>${[...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].map((c) => `<option ${c === fCat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>`;
           if (!l.length)
@@ -1407,6 +1431,7 @@
           if (per === "annee" || per === "tout" || per === "mois") {
             const ym = Array(12).fill(0);
             S.dep.forEach((d) => {
+              if (d.vir) return;
               const x = pd(d.date);
               if (x.getFullYear() === Y) ym[x.getMonth()] += d.prix;
             });
@@ -1422,6 +1447,7 @@
           const nd = new Date(Y, M + 1, 0).getDate();
           const dv = Array(nd).fill(0);
           S.dep.forEach((d) => {
+            if (d.vir) return;
             const x = pd(d.date);
             if (x.getFullYear() === Y && x.getMonth() === M)
               dv[x.getDate() - 1] += d.prix;
@@ -1450,7 +1476,7 @@
             )}</div><div class="row sub" style="margin-top:4px"><span>1</span><span class="grow"></span><span>15</span><span class="grow"></span><span>${nd}</span></div></div>`;
         }
         function vConseils() {
-          const DEP = S.dep.filter((d) => !isEpa(d.cat));
+          const DEP = S.dep.filter((d) => !isEpa(d.cat) && !d.vir);
           const n = new Date(),
             ym = (d) => d.date.slice(0, 7),
             key = (y, m) => y + "-" + String(m + 1).padStart(2, "0");
@@ -1558,7 +1584,7 @@
           return `<div class="hero" style="margin-top:6px;background:linear-gradient(135deg,#1dd1a1,#3aa8ff);box-shadow:0 18px 40px -16px #1dd1a199"><div class="muted" style="font-weight:700">Budget conseillé pour le mois prochain</div><div class="big">${eur(target || 0)}</div><div class="sub">soit 10 % de moins que ta moyenne${months.length > 1 ? " des " + months.length + " derniers mois" : months.length ? " du mois dernier" : ""} (${eur(base)})</div></div>
  ${(() => {
    const rv = S.rev
-     .filter((r) => r.date.slice(0, 7) === cur)
+     .filter((r) => !r.vir && r.date.slice(0, 7) === cur)
      .reduce((a, r) => a + r.montant, 0);
    const rep = report(cur);
    const E = epaMis(S.dep.filter((d) => ym(d) === cur));
@@ -1892,18 +1918,27 @@
             key = Y + "-" + String(M + 1).padStart(2, "0");
           const inM = (d) => d.date.slice(0, 7) === key;
           const rv = S.rev
-              .filter(inM)
+              .filter((r) => !r.cpt && inM(r))
               .sort((a, b) => b.date.localeCompare(a.date)),
-            dp = S.dep.filter(inM);
+            dpT = S.dep.filter(inM), // les deux comptes
+            dp = dpT.filter((d) => !d.cpt);
           const R = rv.reduce((a, r) => a + r.montant, 0),
             D = dp.reduce((a, d) => a + d.prix, 0),
             sol = R - D,
-            E = epaMis(dp), // l'épargne n'est pas de l'argent perdu
+            E = epaMis(dpT), // l'épargne n'est pas de l'argent perdu
             W = epaRepris(rv), // repris sur l'épargne : pas un vrai revenu
-            garde = sol + E - W,
-            rate = R - W > 0 ? garde / (R - W) : 0;
-          const fill = R - W > 0 ? Math.max(0, Math.min(1, rate)) : 0;
-          const lvl = !(R - W > 0)
+            VO = virs(dp, "prix"),
+            VI = virs(rv, "montant"),
+            BD = dpT.filter((d) => d.cpt).reduce((a, d) => a + d.prix, 0),
+            BR = S.rev
+              .filter((r) => r.cpt && inM(r))
+              .reduce((a, r) => a + r.montant, 0),
+            // les deux comptes ensemble : un virement ne change rien
+            garde = sol + E - W + VO - VI - BD + BR,
+            RV = R - W - VI + BR,
+            rate = RV > 0 ? garde / RV : 0;
+          const fill = RV > 0 ? Math.max(0, Math.min(1, rate)) : 0;
+          const lvl = !(RV > 0)
             ? [
                 "Ajoute tes revenus",
                 "Salaire, aides, remboursements… pour voir ce qu'il te reste.",
@@ -1948,16 +1983,18 @@
               )
               .join(" ");
           const by = {};
-          dp.forEach((d) => (by[d.cat] = (by[d.cat] || 0) + d.prix));
+          dpT
+            .filter((d) => !d.vir)
+            .forEach((d) => (by[d.cat] = (by[d.cat] || 0) + d.prix));
           const cats = Object.entries(by).sort((a, b) => b[1] - a[1]);
           const yr = Array.from({ length: 12 }, (_, i) => {
             const k = Y + "-" + String(i + 1).padStart(2, "0");
             return [
               S.rev
-                .filter((r) => r.date.slice(0, 7) === k)
+                .filter((r) => !r.vir && r.date.slice(0, 7) === k)
                 .reduce((a, r) => a + r.montant, 0),
               S.dep
-                .filter((d) => d.date.slice(0, 7) === k)
+                .filter((d) => !d.vir && d.date.slice(0, 7) === k)
                 .reduce((a, d) => a + d.prix, 0),
             ];
           });
@@ -1967,10 +2004,10 @@
  <div class="card" style="display:flex;gap:16px;align-items:center;background:linear-gradient(135deg,${sol >= 0 ? "#e6fbf3,#e9f5ff" : "#fff0ee,#fff6e6"})">
   <svg viewBox="0 0 120 140" width="92" height="108" aria-hidden="true" style="flex:none"><defs><clipPath id="jar"><path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z"/></clipPath><linearGradient id="liq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sol >= 0 ? "#1dd1a1" : "#ff9f43"}"/><stop offset="1" stop-color="${sol >= 0 ? "#3aa8ff" : "#ff5a5f"}"/></linearGradient></defs>
   <rect x="34" y="16" width="52" height="14" rx="5" fill="${lvl[2]}" opacity=".85"/><g clip-path="url(#jar)"><rect x="0" y="${132 - jarH}" width="120" height="${jarH + 4}" fill="url(#liq)" style="transition:all 1s"/><path d="M0 ${132 - jarH} q15 -6 30 0 t30 0 t30 0 t30 0 v6 H0z" fill="#fff" opacity=".35"/></g>
-  <path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z" fill="none" stroke="var(--ink)" stroke-width="4" opacity=".75"/><text x="60" y="88" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">${R - W > 0 ? Math.round(rate * 100) + "%" : "?"}</text></svg>
+  <path d="M22 34h76v84a14 14 0 0 1-14 14H36a14 14 0 0 1-14-14z" fill="none" stroke="var(--ink)" stroke-width="4" opacity=".75"/><text x="60" y="88" text-anchor="middle" font-size="22" font-weight="800" fill="var(--ink)">${RV > 0 ? Math.round(rate * 100) + "%" : "?"}</text></svg>
   <div class="grow"><div class="sub" style="font-weight:700">Solde du mois</div><div class="big" style="font-size:clamp(24px,7.5vw,36px);white-space:nowrap;color:${sol >= 0 ? "#0fa57c" : "var(--warn)"}">${sol >= 0 ? "+" : ""}${eur(sol)}</div><b style="color:${lvl[2]}">${lvl[0]}</b><div class="sub">${lvl[1]}</div></div></div>
  ${repCard(key, sol)}
- <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}${W ? `, dont ${eur(W)} repris sur l'épargne` : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.filter((d) => !d.remise).length} dépense${dp.length > 1 ? "s" : ""}${E ? `, dont ${eur(E)} d'épargne` : ""}</div></div></div>
+ <div class="kpi"><div class="card" style="border-top:5px solid #1dd1a1"><div class="sub">Recettes</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:#0fa57c">+${eur(R)}</div><div class="sub">${rv.length} entrée${rv.length > 1 ? "s" : ""}${W ? `, dont ${eur(W)} repris sur l'épargne` : ""}${VI ? `, dont ${eur(VI)} reçus de ${BO}` : ""}</div></div><div class="card" style="border-top:5px solid var(--acc)"><div class="sub">Dépenses</div><div style="font-size:clamp(18px,5.5vw,24px);font-weight:800;white-space:nowrap;color:var(--acc)">−${eur(D)}</div><div class="sub">${dp.filter((d) => !d.remise).length} dépense${dp.length > 1 ? "s" : ""}${E ? `, dont ${eur(E)} d'épargne` : ""}${VO ? `, dont ${eur(VO)} virés vers ${BO}` : ""}</div></div></div>${BD || BR ? `<button class="card row" id="goBo" style="width:100%;border:0;font:inherit;color:var(--ink);text-align:left;cursor:pointer;margin-top:12px"><span class="grow"><b>${BO} ce mois-ci</b><br><span class="sub">${BR ? `${eur(BR)} reçus · ` : ""}pas compté dans le solde ci-dessus</span></span><b class="amt" style="color:var(--acc)">−${eur(BD)}</b></button>` : ""}
  ${
    R + D
      ? `<div class="card"><b>Recettes vs dépenses</b><div style="display:flex;height:22px;border-radius:11px;overflow:hidden;margin-top:12px;background:var(--acc2)"><div style="width:${(R / (R + D)) * 100}%;background:linear-gradient(90deg,#1dd1a1,#3aa8ff)"></div><div style="width:${(D / (R + D)) * 100}%;background:linear-gradient(90deg,#ff9f43,#ff5a5f)"></div></div>
@@ -1979,7 +2016,7 @@
      : ""
  }
  <div class="card"><div class="row"><b class="grow">Recettes du mois</b><button class="pill" id="addRevM">+ Ajouter</button></div>${repLigne(key)}${rv.length ? rv.map((r) => `<div class="it" data-rv="${esc(r.id)}" style="cursor:pointer"><span class="ic" style="background:#1dd1a122;color:#0fa57c;font-size:22px">+</span><div class="grow"><div class="nm">${esc(r.nom)}${r.rec ? '<span class="tag">mensuel</span>' : ""}</div><div class="sub">${pd(r.date).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}</div></div><b class="amt" style="color:#0fa57c">+${eur(r.montant)}</b></div>`).join("") : '<p class="muted">Aucune recette ce mois-ci. Ajoute ton salaire, une aide, un remboursement, une vente…</p>'}</div>
- ${cats.length ? `<div class="card"><b>Où sont partis tes ${eur(D)}</b>${cats.map(([c, v]) => `<div class="row" style="padding:7px 0">${chip(c, 34)}<div class="grow"><div class="row"><span class="grow" style="font-size:15px">${esc(c)}</span><b class="amt">${eur(v)}</b></div><div style="height:8px;border-radius:4px;background:var(--acc2);margin-top:4px"><div style="height:8px;border-radius:4px;width:${(v / cats[0][1]) * 100}%;background:${cc(c)}"></div></div></div></div>`).join("")}</div>` : ""}
+ ${cats.length ? `<div class="card"><b>Où sont partis tes ${eur(D - VO + BD)}</b>${cats.map(([c, v]) => `<div class="row" style="padding:7px 0">${chip(c, 34)}<div class="grow"><div class="row"><span class="grow" style="font-size:15px">${esc(c)}</span><b class="amt">${eur(v)}</b></div><div style="height:8px;border-radius:4px;background:var(--acc2);margin-top:4px"><div style="height:8px;border-radius:4px;width:${(v / cats[0][1]) * 100}%;background:${cc(c)}"></div></div></div></div>`).join("")}</div>` : ""}
  <div class="card"><div class="row"><b class="grow">Ton année ${Y}</b><span class="sub">Touche un mois</span></div><div style="display:flex;gap:4px;align-items:flex-end;height:120px;margin-top:12px">${yr.map(([r, d], i) => `<button data-bmo="${i}" aria-label="${new Date(Y, i, 1).toLocaleDateString("fr-FR", { month: "long" })} : recettes ${eur(r)}, dépenses ${eur(d)}" style="flex:1;min-width:0;background:${i === M ? "var(--acc2)" : "none"};border:0;border-radius:8px;padding:2px 0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;font:inherit;color:inherit"><div style="display:flex;gap:1px;align-items:flex-end;justify-content:center;height:90px"><div style="width:40%;height:${r ? Math.max(3, (r / ym) * 90) : 2}px;background:#1dd1a1;border-radius:3px"></div><div style="width:40%;height:${d ? Math.max(3, (d / ym) * 90) : 2}px;background:#ff5a5f;border-radius:3px"></div></div><div class="sub" style="${i === M ? "color:var(--acc);font-weight:800" : ""}">${"jfmamjjasond"[i]}</div></button>`).join("")}</div></div>`;
         }
         // Bilan de l'année : dépenses d'un côté, argent mis de côté de l'autre.
@@ -1991,8 +2028,8 @@
           const somme = (l, k) => l.reduce((a, x) => a + x[k], 0);
           const an = (l, y) => l.filter((x) => +x.date.slice(0, 4) === y);
           const mo = (x) => +x.date.slice(5, 7) - 1;
-          const dep = an(S.dep, Y),
-            rev = an(S.rev, Y),
+          const dep = an(S.dep, Y).filter((d) => !d.vir),
+            rev = an(S.rev, Y).filter((x) => !x.vir),
             vrai = dep.filter((d) => !isEpa(d.cat)),
             D = somme(vrai, "prix"),
             V = epaMis(dep),
@@ -2040,7 +2077,7 @@
           // comparaison à la même période de l'année d'avant
           const lim = enCours ? auj.slice(5) : "12-31";
           const prec = an(S.dep, Y - 1).filter(
-              (d) => !isEpa(d.cat) && d.date.slice(5) <= lim,
+              (d) => !isEpa(d.cat) && !d.vir && d.date.slice(5) <= lim,
             ),
             P = somme(prec, "prix"),
             Dl = somme(
@@ -2096,7 +2133,7 @@
             return `<h1>Statistiques</h1>` + tabs + vBilan();
           if (stTab === "epargne")
             return `<h1>Statistiques</h1>` + tabs + vEpargne();
-          const l = S.dep.filter(inPer),
+          const l = S.dep.filter((d) => !d.vir && inPer(d)),
             tot = l.reduce((a, d) => a + d.prix, 0);
           const by = {};
           l.forEach((d) => (by[d.cat] = (by[d.cat] || 0) + d.prix));
@@ -2331,7 +2368,170 @@
             };
         }
 
-        function formDep(d) {
+        const virs = (l, k) =>
+          l.filter((x) => x.vir).reduce((a, x) => a + x[k], 0);
+        const surBo = (v) =>
+          `<option value="">Compte courant</option><option value="bo" ${v ? "selected" : ""}>${BO}</option>`;
+        // Solde Boursorama : départ + tout ce qui est noté jusqu'à aujourd'hui
+        function boFlux() {
+          const ok = (x) => x.date <= today();
+          return (
+            S.rev.reduce(
+              (a, r) =>
+                a + (ok(r) ? (r.cpt ? r.montant : r.vir ? -r.montant : 0) : 0),
+              0,
+            ) +
+            S.dep.reduce(
+              (a, d) => a + (ok(d) ? (d.cpt ? -d.prix : d.vir ? d.prix : 0) : 0),
+              0,
+            )
+          );
+        }
+        const boSolde = () => Math.round((S.bo.base + boFlux()) * 100) / 100;
+        const boOps = () =>
+          [
+            ...S.dep
+              .filter((d) => d.cpt || d.vir)
+              .map((d) => ({ x: d, d: 1, m: d.cpt ? -d.prix : d.prix })),
+            ...S.rev
+              .filter((r) => r.cpt || r.vir)
+              .map((r) => ({ x: r, m: r.cpt ? r.montant : -r.montant })),
+          ].sort((a, b) => b.x.date.localeCompare(a.x.date));
+        function boCard() {
+          const k = today().slice(0, 7),
+            v = S.dep
+              .filter((d) => d.cpt && d.date.slice(0, 7) === k)
+              .reduce((a, d) => a + d.prix, 0);
+          return `<button class="card row" id="goBo" style="width:100%;border:0;text-align:left;font:inherit;color:var(--ink);cursor:pointer"><span class="ic" style="background:#3a8fe0;color:#fff;font-size:20px;font-weight:800">B</span><span class="grow"><b>${BO}</b><br><span class="sub">${S.bo.ok ? `${eur(v)} dépensés ce mois-ci` : "Indique ton solde pour commencer"}</span></span>${S.bo.ok ? `<b class="amt" style="${boSolde() < 0 ? "color:var(--warn)" : ""}">${eur(boSolde())}</b>` : ""}<span class="muted">›</span></button>`;
+        }
+        function boPage() {
+          if (!S.bo.ok) return boForm();
+          const ops = boOps(),
+            sl = boSolde();
+          open(`<b style="font-size:20px">Compte ${BO}</b><div class="card" style="margin:12px 0"><div class="row"><div class="grow"><div class="sub">Solde</div><div style="font-size:30px;font-weight:800;${sl < 0 ? "color:var(--warn)" : ""}">${eur(sl)}</div></div><button class="pill" id="bC">Corriger</button></div></div>
+ <div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="bO">→ Virer vers ${BO}</button><button class="btn alt" id="bI" style="color:#0fa57c">← Reçu de ${BO}</button><button class="btn alt" id="bD">− Payé par carte</button><button class="btn alt" id="bR">+ Autre argent reçu</button></div>
+ <div class="card" style="margin-top:14px"><b>Dernières opérations</b>${
+   ops
+     .slice(0, 40)
+     .map(
+       (o) =>
+         `<div class="it" data-bop="${esc(o.x.id)}" data-bk="${o.d || ""}" style="cursor:pointer"><div class="grow"><div class="nm">${esc(o.x.nom)}</div><div class="sub">${pd(o.x.date).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}${o.x.vir ? " · virement" : o.x.cat ? " · " + esc(o.x.cat) : ""}${o.x.date > today() ? " · à venir" : ""}</div></div><b class="amt" style="${o.m > 0 ? "color:#0fa57c" : ""}">${sgn(o.m)}</b></div>`,
+     )
+     .join("") || '<p class="muted">Rien pour l\'instant.</p>'
+ }</div><button class="btn alt" id="bF">Fermer</button>`);
+          const $ = (x) => document.getElementById(x);
+          $("bC").onclick = boForm;
+          $("bO").onclick = () => virForm(null, "out");
+          $("bI").onclick = () => virForm(null, "in");
+          $("bD").onclick = () => formDep(null, "bo");
+          $("bR").onclick = () =>
+            revForm({ id: "", nom: "", montant: "", date: today(), cpt: "bo" });
+          $("bF").onclick = close;
+          sb.querySelectorAll("[data-bop]").forEach(
+            (e) =>
+              (e.onclick = () =>
+                e.dataset.bk
+                  ? formDep(S.dep.find((d) => d.id === e.dataset.bop))
+                  : revForm(S.rev.find((x) => x.id === e.dataset.bop))),
+          );
+        }
+        function boForm() {
+          open(`<b style="font-size:20px">Solde ${BO}</b><p class="muted">Regarde ton solde dans l'app de ta banque et recopie-le ici. Ensuite, note seulement les nouvelles opérations.</p><form id="fbo"><label>Solde actuel (€)</label><input name="m" inputmode="decimal" required placeholder="150,00" value="${S.bo.ok ? esc(boSolde().toFixed(2).replace(".", ",")) : ""}"><button class="btn">Enregistrer</button></form>`);
+          const f = document.getElementById("fbo");
+          f.onsubmit = (e) => {
+            e.preventDefault();
+            S.bo = {
+              base: Math.round((num(f.m.value) - boFlux()) * 100) / 100,
+              ok: 1,
+            };
+            save();
+            render();
+            boPage();
+          };
+        }
+        // Virement entre les deux comptes. out : vers Boursorama, in : retour
+        function virForm(x, sens) {
+          const old = x && x.id ? x : null;
+          x = x || {};
+          const out = sens === "out",
+            v0 = old ? (out ? old.prix : old.montant) : x.m || 0;
+          const quot = S.suivis.filter((y) => (y.kind || "quot") === "quot");
+          open(`<b style="font-size:20px">${out ? "Virement vers " + BO : "Reçu de " + BO}</b><p class="muted">${out ? `Retiré de ton compte courant, ajouté à ${BO}.` : `Retiré de ${BO}, ajouté à ton compte courant.`} Ce n'est pas compté comme ${out ? "une dépense" : "un revenu"} dans tes bilans.</p><form id="fvi"><div class="grid3"><div style="grid-column:span 2"><label>Montant (€)</label><input name="m" inputmode="decimal" required placeholder="100" value="${v0 ? esc(String(v0).replace(".", ",")) : ""}"></div><div><label>Date</label><input name="d" type="date" value="${esc(x.date || today())}"></div></div><div class="sub" id="viI" style="margin-top:12px;font-weight:700;color:#0fa57c"></div>${old ? "" : '<label class="row" style="color:var(--ink);font-size:15px"><input type="checkbox" name="rc" style="width:22px;box-shadow:none"> Répéter chaque mois</label>'}<button class="btn">Enregistrer</button>${old ? '<button type="button" class="btn alt" id="viD" style="color:var(--warn)">Supprimer</button>' : ""}</form>`);
+          const f = document.getElementById("fvi");
+          const info = () => {
+            const m = num(f.m.value) || 0,
+              a = boSolde(),
+              deja = old && old.date <= today() ? v0 : 0,
+              eff = f.d.value <= today() ? m : 0;
+            document.getElementById("viI").textContent = S.bo.ok
+              ? `${BO} : ${eur(a)} → ${eur(a + (out ? 1 : -1) * (eff - deja))}`
+              : "";
+          };
+          f.m.oninput = f.d.onchange = info;
+          info();
+          const fin = () => {
+            save();
+            close();
+            render();
+          };
+          f.onsubmit = (e) => {
+            e.preventDefault();
+            const m = Math.round(num(f.m.value) * 100) / 100;
+            if (!(m > 0)) return toast("Indique un montant positif");
+            const date = f.d.value || today();
+            const base = {
+              ...(old || {}),
+              id: old ? old.id : uid(),
+              nom: out ? "Virement vers " + BO : "Reçu de " + BO,
+              date,
+              vir: 1,
+            };
+            const o = out
+              ? {
+                  ...base,
+                  ts: x.ts || Date.now(),
+                  prix: m,
+                  qte: 1,
+                  cat: VIR_NOM,
+                  mag: "",
+                  suivi:
+                    x.suivi ||
+                    (quot.find((y) => y.id === S.cur) || quot[0] || S.suivis[0])
+                      .id,
+                }
+              : { ...base, montant: m };
+            if (!old && f.rc.checked) {
+              const rr = {
+                id: uid(),
+                kind: out ? "dep" : "rev",
+                nom: o.nom,
+                prix: m,
+                jour: pd(date).getDate(),
+                start: date.slice(0, 7),
+                done: [date.slice(0, 7)],
+                vir: 1,
+                ...(out ? { cat: VIR_NOM, suivi: o.suivi } : {}),
+              };
+              S.rec.push(rr);
+              o.rec = rr.id;
+            }
+            const L = out ? S.dep : S.rev,
+              i = L.findIndex((y) => y.id === o.id);
+            i >= 0 ? (L[i] = o) : L.push(o);
+            fin();
+            toast(`Virement de ${eur(m)} noté`, "#1dd1a1");
+          };
+          const del = document.getElementById("viD");
+          if (del)
+            del.onclick = () => {
+              if (out) S.dep = S.dep.filter((y) => y.id !== old.id);
+              else S.rev = S.rev.filter((y) => y.id !== old.id);
+              fin();
+            };
+        }
+
+        function formDep(d, cpt) {
+          if (d && d.vir) return virForm(d, "out");
           if (d && d.epa) return versForm(d);
           if (d && d.remise) return editTicket(d.ticket);
           d = d || {
@@ -2343,6 +2543,7 @@
             cat: catsOf(S.cur)[0],
             suivi: S.cur,
             mag: "",
+            cpt,
           };
           const co = (sid, cur) => {
             const l = catsOf(sid);
@@ -2358,6 +2559,7 @@
  <div class="grid3"><div><label>Prix (€)</label><input name="prix" inputmode="decimal" required value="${esc(d.prix)}"></div><div><label>Qté</label><input name="qte" type="number" min="1" value="${esc(d.qte)}"></div><div><label>Date</label><input name="date" type="date" value="${esc(d.date)}"></div></div>
  <label>Catégorie</label><select name="cat">${co(d.suivi, d.cat)}</select>
  <label>Suivi</label><select name="suivi">${S.suivis.map((s) => `<option value="${esc(s.id)}" ${s.id === d.suivi ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select>
+ <label>Payé avec</label><select name="cp">${surBo(d.cpt)}</select>
  <label>Magasin</label><input name="mag" value="${esc(d.mag)}">${d.id || d.rec ? "" : '<label class="row" style="color:var(--ink);font-size:15px"><input type="checkbox" name="rc" style="width:22px;box-shadow:none"> Répéter chaque mois</label>'}<button class="btn">Enregistrer</button>${d.id ? '<button type="button" class="btn alt" id="del" style="color:var(--warn)">Supprimer</button>' : ""}</form>`);
           const f = document.getElementById("fd");
           f.nom.oninput = () => {
@@ -2365,6 +2567,11 @@
           };
           if (!d.id)
             f.cat.onchange = () => {
+              if (isVir(f.cat.value))
+                return virForm(
+                  { m: num(f.prix.value), date: f.date.value, suivi: f.suivi.value },
+                  "out",
+                );
               if (isEpa(f.cat.value))
                 versForm({
                   prix: num(f.prix.value),
@@ -2378,6 +2585,7 @@
           };
           f.onsubmit = (e) => {
             e.preventDefault();
+            if (!d.id && isVir(f.cat.value)) return f.cat.onchange();
             const o = {
               id: d.id || uid(),
               ts: d.ts || Date.now(),
@@ -2389,6 +2597,8 @@
               suivi: f.suivi.value,
               mag: f.mag.value.trim(),
               ticket: d.ticket,
+              ...(d.rec ? { rec: d.rec } : {}),
+              ...(f.cp.value ? { cpt: f.cp.value } : {}),
             };
             if (!d.id && f.rc && f.rc.checked) {
               const rr = {
@@ -2399,6 +2609,7 @@
                 jour: pd(o.date).getDate(),
                 suivi: o.suivi,
                 cat: o.cat,
+                cpt: o.cpt,
                 start: o.date.slice(0, 7),
                 done: [o.date.slice(0, 7)],
               };
@@ -2435,7 +2646,9 @@
         function addMenu() {
           open(`<div class="row"><b class="grow">Ajouter une dépense</b><select id="cur" style="width:50%">${S.suivis.map((s) => `<option value="${esc(s.id)}" ${s.id === S.cur ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></div>
  <button class="btn" id="scan" style="padding:24px">Scanner un ticket<br><span style="font-weight:500;font-size:14px">chaque article classé automatiquement</span></button>
- <div class="grid3"><button class="btn alt" id="gal">Galerie</button><button class="btn alt" id="pdf">PDF</button><button class="btn alt" id="man">À la main</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="arev" style="color:#0fa57c">+ Revenu</button><button class="btn alt" id="arec">Récurrente</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="aepa" style="color:#0fa57c">+ Épargne</button><button class="btn alt" id="repa">− Reprendre</button></div>`);
+ <div class="grid3"><button class="btn alt" id="gal">Galerie</button><button class="btn alt" id="pdf">PDF</button><button class="btn alt" id="man">À la main</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="arev" style="color:#0fa57c">+ Revenu</button><button class="btn alt" id="arec">Récurrente</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="aepa" style="color:#0fa57c">+ Épargne</button><button class="btn alt" id="repa">− Reprendre</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="avo">→ Virer ${BO}</button><button class="btn alt" id="avi" style="color:#0fa57c">← Reçu ${BO}</button></div>`);
+          document.getElementById("avo").onclick = () => virForm(null, "out");
+          document.getElementById("avi").onclick = () => virForm(null, "in");
           document.getElementById("aepa").onclick = () => versForm();
           document.getElementById("repa").onclick = () => repriseForm();
           document.getElementById("arev").onclick = () => revForm();
@@ -3246,14 +3459,13 @@
 
         function reviewTicket(t, raw) {
           const draw = () => {
-            open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" value="${esc(t.mag)}"></div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div>
+            open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" value="${esc(t.mag)}"></div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div><label>Payé avec</label><select id="tcp">${surBo(t.cpt)}</select>
  ${t.items.length ? "" : '<p class="muted">Aucun article reconnu. Essaie une photo plus nette, à plat et bien éclairée.</p>'}
  ${t.items
    .map(
      (it, i) =>
-       `<div class="it"><input type="checkbox" data-ck="${i}" ${it.on ? "checked" : ""} style="width:24px"><div class="grow"><input data-n="${i}" value="${esc(it.nom)}"><select data-c="${i}" style="margin-top:4px">${catsOf(
-         S.cur,
-       )
+       `<div class="it"><input type="checkbox" data-ck="${i}" ${it.on ? "checked" : ""} style="width:24px"><div class="grow"><input data-n="${i}" value="${esc(it.nom)}"><select data-c="${i}" style="margin-top:4px">${catsOf(S.cur)
+         .filter((c) => !special(c))
          .map(
            (c) =>
              `<option ${c === it.cat ? "selected" : ""}>${esc(c)}</option>`,
@@ -3304,6 +3516,8 @@
                 ];
                 draw();
               };
+            document.getElementById("tcp").onchange = (e) =>
+              (t.cpt = e.target.value);
             sb.querySelectorAll("[data-ck]").forEach(
               (e) =>
                 (e.onchange = () => {
@@ -3341,6 +3555,7 @@
                   suivi: S.cur,
                   mag,
                   ticket: tid,
+                  ...(t.cpt ? { cpt: t.cpt } : {}),
                 }),
               );
               [...new Set(sel.map((i) => i.cat))].forEach((c) =>
@@ -3690,18 +3905,20 @@
             mag: t.mag || "",
             date: t.date,
             suivi: (avant[0] && avant[0].suivi) || t.suivi || S.cur,
+            cpt: (avant[0] && avant[0].cpt) || "",
             rem: rem0 ? rem0.toFixed(2).replace(".", ",") : "",
             items: avant.map((d) => ({ ...d, px: d.prix.toFixed(2).replace(".", ",") })),
           };
           const suivi0 = v.suivi;
           const cats = (it) => {
-            const l = catsOf(it.suivi).filter((c) => !isEpa(c));
+            const l = catsOf(it.suivi).filter((c) => !special(c));
             return it.cat && !l.includes(it.cat) ? [...l, it.cat] : l;
           };
           const remV = () => Math.round(Math.abs(num(v.rem)) * 100) / 100;
           const draw = () => {
             open(`<b style="font-size:20px">Modifier le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="em" value="${esc(v.mag)}"></div><div><label>Date</label><input id="ed" type="date" value="${esc(v.date)}"></div></div>
  ${S.suivis.length > 1 ? `<label>Suivi</label><select id="es">${S.suivis.map((x) => `<option value="${esc(x.id)}" ${x.id === v.suivi ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</select>` : ""}
+ <label>Payé avec</label><select id="ecp">${surBo(v.cpt)}</select>
  <label>Articles</label>${v.items
    .map(
      (it, i) =>
@@ -3727,6 +3944,7 @@
                 v.items.reduce((a, i) => a + num(i.px), 0) - remV(),
               ));
             total();
+            $("ecp").onchange = (e) => (v.cpt = e.target.value);
             $("em").oninput = (e) => (v.mag = e.target.value);
             $("ed").onchange = (e) => (v.date = e.target.value);
             $("er").oninput = (e) => {
@@ -3804,8 +4022,9 @@
                 );
               const mag = v.mag.trim(),
                 date = v.date || t.date;
-              const neufs = l.map(({ px, neuf, choisi, ...d }) => ({
+              const neufs = l.map(({ px, neuf, choisi, cpt, ...d }) => ({
                 ...d,
+                ...(v.cpt ? { cpt: v.cpt } : {}),
                 nom: d.nom.trim() || "Article",
                 prix: Math.round(num(px) * 100) / 100,
                 date,
@@ -3958,10 +4177,12 @@
           );
           document.getElementById("dno").onclick = close;
           document.getElementById("dok").onclick = () => {
+            const sb0 = boSolde(); // effacer un suivi ne change pas l'argent en banque
             S.suivis = S.suivis.filter((s) => s.id !== id);
             S.dep = S.dep.filter((d) => d.suivi !== id);
             S.rec = S.rec.filter((r) => r.suivi !== id);
             pruneTickets();
+            S.bo.base += sb0 - boSolde();
             if (!S.suivis.length)
               S.suivis.push({
                 id: uid(),
@@ -4030,6 +4251,10 @@
           }
           if (t.dataset.ep) {
             epaForm(S.epa.find((x) => x.id === t.dataset.ep));
+            return;
+          }
+          if (t.id === "goBo") {
+            boPage();
             return;
           }
           if (t.id === "goEpa") {
@@ -4153,7 +4378,7 @@
           else if (t.id === "exC")
             dl(
               "depenses-" + today() + ".csv",
-              "﻿date;article;qte;prix;categorie;suivi;magasin\n" +
+              "﻿date;article;qte;prix;categorie;suivi;magasin;compte\n" +
                 S.dep
                   .map((d) =>
                     [
@@ -4164,6 +4389,7 @@
                       d.cat,
                       sNom(d.suivi),
                       d.mag,
+                      d.cpt ? BO : "Compte courant",
                     ]
                       .map(
                         (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"',
@@ -4269,6 +4495,8 @@
                     montant: r.prix,
                     date,
                     rec: r.id,
+                    ...(r.cpt ? { cpt: r.cpt } : {}),
+                    ...(r.vir ? { vir: 1 } : {}),
                   });
                 else
                   S.dep.push({
@@ -4283,6 +4511,8 @@
                     mag: "",
                     rec: r.id,
                     ...(r.epa ? { epa: r.epa } : {}),
+                    ...(r.cpt ? { cpt: r.cpt } : {}),
+                    ...(r.vir ? { vir: 1 } : {}),
                   });
                 if (r.epa) moveEpa(r.epa, r.prix);
                 (r.done = r.done || []).push(k);
@@ -4336,7 +4566,7 @@
           return r >= 1 ? "#ff3b5c" : r >= 0.8 ? "#ff9f43" : "var(--mint)";
         }
         function budCard() {
-          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].filter((c) => !isEpa(c));
+          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].filter((c) => !special(c));
           const set = all.filter((c) => S.bud[c]);
           return `<div class="card"><div class="row"><b class="grow">Budgets du mois</b><button class="pill" id="setBud">${set.length ? "Modifier" : "Définir"}</button></div>${
             set.length
@@ -4350,7 +4580,7 @@
           }</div>`;
         }
         function budForm() {
-          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].filter((c) => !isEpa(c));
+          const all = [...new Set(S.suivis.flatMap((x) => catsOf(x.id)))].filter((c) => !special(c));
           open(
             `<b style="font-size:20px">Budgets mensuels</b><p class="muted">Laisse vide pour ne pas suivre une catégorie.</p><form id="fb">${all.map((c, i) => `<div class="row" style="padding:6px 0">${chip(c, 36)}<span class="grow">${esc(c)}</span><input data-b="${i}" inputmode="decimal" placeholder="—" style="width:96px" value="${S.bud[c] || ""}"></div>`).join("")}<button class="btn">Enregistrer</button></form>`,
           );
@@ -4368,11 +4598,16 @@
           };
         }
         function revForm(r) {
+          if (r && r.vir) return virForm(r, "in");
           if (r && r.epa) return repriseForm(r);
           r = r || { id: "", nom: "Salaire", montant: "", date: today() };
-          open(`<b style="font-size:20px">${r.id ? "Modifier le revenu" : "Nouveau revenu"}</b><form id="fv"><label>Nom</label><input name="nom" required value="${esc(r.nom)}"><div class="grid3"><div style="grid-column:span 2"><label>Montant (€)</label><input name="m" inputmode="decimal" required value="${esc(r.montant)}"></div><div><label>Date</label><input name="d" type="date" value="${esc(r.date)}"></div></div>
- ${r.id ? "" : '<label class="row" style="color:var(--ink);font-size:15px"><input type="checkbox" name="rc" style="width:22px;box-shadow:none"> Chaque mois à cette date</label>'}<button class="btn" style="background:linear-gradient(135deg,#1dd1a1,#3aa8ff)">Enregistrer</button>${r.id ? '<button type="button" class="btn alt" id="rdel" style="color:var(--warn)">Supprimer</button>' : ""}</form>`);
+          open(`<b style="font-size:20px">${r.id ? "Modifier le revenu" : "Nouveau revenu"}</b><form id="fv"><label>Nom</label><input name="nom" required value="${esc(r.nom)}"><div class="grid3"><div style="grid-column:span 2"><label>Montant (€)</label><input name="m" inputmode="decimal" required value="${esc(r.montant)}"></div><div><label>Date</label><input name="d" type="date" value="${esc(r.date)}"></div></div><label>Arrive sur</label><select name="cp">${surBo(r.cpt)}</select>
+ ${r.id ? "" : '<label class="row" style="color:var(--ink);font-size:15px"><input type="checkbox" name="rc" style="width:22px;box-shadow:none"> Chaque mois à cette date</label>'}<button class="btn" style="background:linear-gradient(135deg,#1dd1a1,#3aa8ff)">Enregistrer</button>${r.id ? "" : `<button type="button" class="btn alt" id="rvi">Plutôt un virement reçu de ${BO}</button>`}${r.id ? '<button type="button" class="btn alt" id="rdel" style="color:var(--warn)">Supprimer</button>' : ""}</form>`);
           const f = document.getElementById("fv");
+          const rvi = document.getElementById("rvi");
+          if (rvi)
+            rvi.onclick = () =>
+              virForm({ m: num(f.m.value), date: f.d.value }, "in");
           f.onsubmit = (e) => {
             e.preventDefault();
             const o = {
@@ -4381,6 +4616,7 @@
               montant: num(f.m.value) || 0,
               date: f.d.value || today(),
               rec: r.rec,
+              ...(f.cp.value ? { cpt: f.cp.value } : {}),
             };
             if (!r.id && f.rc.checked) {
               const rr = {
@@ -4388,6 +4624,7 @@
                 kind: "rev",
                 nom: o.nom,
                 prix: o.montant,
+                cpt: o.cpt,
                 jour: pd(o.date).getDate(),
                 start: o.date.slice(0, 7),
                 done: [o.date.slice(0, 7)],
@@ -4411,13 +4648,13 @@
             };
         }
         function recForm() {
-          const c0 = catsOf(S.cur).filter((c) => !isEpa(c));
+          const c0 = catsOf(S.cur).filter((c) => !special(c));
           open(`<b style="font-size:20px">Dépense récurrente</b><p class="muted">Ajoutée automatiquement chaque mois, ex. loyer, Netflix, assurance.</p><form id="fr2"><label>Nom</label><input name="nom" required placeholder="Loyer"><div class="grid3"><div><label>Montant</label><input name="m" inputmode="decimal" required></div><div><label>Jour</label><input name="j" type="number" min="1" max="31" value="${new Date().getDate()}"></div><div><label>Suivi</label><select name="s">${S.suivis.map((x) => `<option value="${esc(x.id)}" ${x.id === S.cur ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</select></div></div>
- <label>Catégorie</label><select name="c">${c0.map((c) => `<option>${esc(c)}</option>`).join("")}</select><label>À partir de</label><input name="st" type="month" value="${today().slice(0, 7)}"><button class="btn">Créer</button></form>`);
+ <label>Catégorie</label><select name="c">${c0.map((c) => `<option>${esc(c)}</option>`).join("")}</select><label>Payé avec</label><select name="cp">${surBo()}</select><label>À partir de</label><input name="st" type="month" value="${today().slice(0, 7)}"><button class="btn">Créer</button></form>`);
           const f = document.getElementById("fr2");
           f.s.onchange = () => {
             f.c.innerHTML = catsOf(f.s.value)
-              .filter((c) => !isEpa(c))
+              .filter((c) => !special(c))
               .map((c) => `<option>${esc(c)}</option>`)
               .join("");
           };
@@ -4434,6 +4671,7 @@
               jour: Math.min(31, Math.max(1, +f.j.value || 1)),
               suivi: f.s.value,
               cat: f.c.value,
+              ...(f.cp.value ? { cpt: f.cp.value } : {}),
               start: f.st.value || today().slice(0, 7),
               done: [],
             });
