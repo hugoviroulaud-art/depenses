@@ -2672,6 +2672,7 @@
           ["Carrefour Market", "carrefour market"],
           ["Carrefour City", "carrefour city"],
           ["Carrefour Express", "carrefour express"],
+          ["Carrefour Contact", "carrefour contact"],
           ["Carrefour", "carrefour"],
           ["E.Leclerc", "leclerc"],
           ["Intermarché", "intermarche|itm "],
@@ -2716,6 +2717,26 @@
           ["Sephora", "sephora"],
           ["Nocibé", "nocibe"],
           ["Marionnaud", "marionnaud"],
+          ["Yves Rocher", "yves ?rocher"],
+          ["Utile", "\\butile\\b"],
+          ["Marché U", "marche u\\b"],
+          ["Géant Casino", "geant casino"],
+          ["Marché Frais", "marche frais"],
+          ["Norma", "\\bnorma\\b"],
+          ["Stokomani", "stokomani"],
+          ["Noz", "\\bnoz\\b"],
+          ["Centrakor", "centrakor"],
+          ["La Foir'Fouille", "foir.?fouille"],
+          ["B&M", "\\bb ?& ?m\\b"],
+          ["Hema", "\\bhema\\b"],
+          ["Maisons du Monde", "maisons du monde"],
+          ["Marie Blachère", "marie blachere"],
+          ["La Vie Claire", "la vie claire"],
+          ["Thiriet", "thiriet"],
+          ["Gamm Vert", "gamm ?vert"],
+          ["Point Vert", "point vert"],
+          ["Weldom", "weldom"],
+          ["Bio c' Bon", "bio ?c.? ?bon"],
           ["Normal", "\\bnormal\\b"],
           ["McDonald's", "mc ?donald"],
           ["Burger King", "burger king"],
@@ -2772,82 +2793,152 @@
           }
           return p[n];
         }
-        function findStore(txt, lines) {
-          // « BP 40012 » dans une adresse est une boîte postale, pas la station
-          txt = txt.replace(/\bB\.?P\.? ?\d{2,}/g, " ");
-          const T = " " + norm(txt) + " ";
-          const C = SK(txt);
-          const head = SK(lines.slice(0, 8).join(" "));
-          const W = " " + norm(txt).split(/\s+/).map(SK).join(" ") + " ";
-          let best = null,
-            bc = 0;
-          for (const [name, re] of BRANDS) {
-            const r = new RegExp(re, "g");
-            let c = (T.match(r) || []).length;
-            for (const alt of re.split("|")) {
-              const raw = alt.replace(/\\[a-z]|\\\.|[?()]/g, "");
-              const k = SK(raw);
-              const multi = /[ ?]/.test(alt.replace(/\\b/g, ""));
-              if (k.length >= 4) {
-                let hits = 0;
-                if (multi) {
-                  let pos = C.indexOf(k);
-                  while (pos >= 0) {
-                    hits++;
-                    pos = C.indexOf(k, pos + 1);
-                  }
-                } else
-                  hits = (W.match(new RegExp("\\b" + k + "\\b", "g")) || [])
-                    .length;
-                c += hits;
-                if (!hits && multi && k.length >= 7) {
-                  const d = k.length >= 9 ? 2 : 1;
-                  for (let L = k.length - 1; L <= k.length + 1; L++)
-                    for (let x = 0; x + L <= head.length; x++)
-                      if (lev(head.substr(x, L), k) <= d) {
-                        c += 0.5;
-                        x = head.length;
-                        L = 99;
-                      }
-                }
-              }
-            }
-            if (c > bc) {
-              bc = c;
-              best = name;
-            }
-          }
-          if (best) return best;
-          const w =
-            txt.match(/www\.([a-z0-9-]+)\./i) || txt.match(/@([a-z0-9-]+)\./i);
-          if (w && !/gmail|orange|free|hotmail|yahoo/i.test(w[1]))
-            return w[1][0].toUpperCase() + w[1].slice(1);
-          const so = lines.find(
-            (l) =>
-              /\b(sas|snc|sarl|sa|eurl|sasu)\b/i.test(l) &&
-              /[A-Za-z]{3}/.test(l),
-          );
-          if (so)
+        // Noms qui sont aussi des mots courants : « jus d'orange » n'est pas Orange
+        const AMBIGU = new Set(
+          "Orange,Free,Normal,Action,Match,Paul,Quick,Boulanger,Speedy,Jules,Celio,Casino,Netto,Utile,Norma,Shell,Elan,BP,Avia,Spar,Noz,Hema,Point Vert".split(","),
+        );
+        // Marques maison et programmes de fidélité qui trahissent l'enseigne
+        const INDICES = [
+          ["Lidl", /milbona|\bpikok|combino|solevita|crownfield|alesto|fin carre|parkside|lidl ?plus|343 ?262 ?622/],
+          ["Aldi", /milsani|moser roth|\blacura|\btandil\b/],
+          ["E.Leclerc", /marque repere|ticket e.? ?leclerc|carte e.? ?leclerc/],
+          ["Intermarché", /monique ranou|chabrior|\bpaturages|mousquetaires/],
+          ["Super U", /\bcarte u\b/],
+          ["Auchan", /waaoh/],
+          ["Carrefour", /carte pass\b/],
+        ];
+        const COMMERCE =
+          /\b(pharmacie|boulangerie|patisserie|boucherie|charcuterie|poissonnerie|fromagerie|epicerie|primeur|tabac|presse|librairie|restaurant|brasserie|pizzeria|creperie|cafe|bar|hotel|garage|pressing|coiffure|fleuriste|opticien|optique|clinique|veterinaire|cinema|camping|ferme|cave|traiteur)\b/;
+        const ADRESSE =
+          /\b\d{5}\b|\b(rue|av|avenue|bd|boulevard|route|rte|chemin|place|zac|zi|za|allee|quai|impasse|centre commercial|cc|bp|cedex)\b/;
+        const chiffres = (x) => String(x || "").replace(/\D/g, "");
+        // Un magasin que tu as déjà corrigé est reconnu par son téléphone,
+        // son SIRET ou sa rue
+        function magConnu(info) {
+          const rues = (l) =>
+            (l || [])
+              .map(norm)
+              .filter((x) => /\b(rue|av|avenue|bd|boulevard|route|rte|chemin|place|zac|zi|allee|quai|impasse)\b/.test(x) && x.length > 9);
+          const tel = chiffres(info.tel),
+            sir = chiffres(info.siret),
+            ru = rues(info.adresse);
+          const t = [...S.tickets].reverse().find((k) => {
+            if (!k.magOk || !k.mag || !k.info) return false;
             return (
-              so
-                .replace(/\b(sas|snc|sarl|sa|eurl|sasu)\b.*$/i, "")
-                .replace(/[^\p{L}\d '&-]/gu, "")
-                .trim()
-                .slice(0, 40) || so.slice(0, 40)
-            );
-          const first = lines.slice(0, 6).find((l) => {
-            const n = norm(l);
-            return (
-              /[a-z]{3}/i.test(l) &&
-              !/ticket|bienvenue|caisse|facture|date|tel|siret|\d{5}|rue|avenue/.test(
-                n,
-              )
+              (tel.length === 10 && chiffres(k.info.tel) === tel) ||
+              (sir.length >= 9 && chiffres(k.info.siret) === sir) ||
+              rues(k.info.adresse).some((x) => ru.some((y) => lev(x, y) <= 2))
             );
           });
-          return (first || "")
-            .replace(/[^\p{L}\d '&-]/gu, "")
-            .trim()
-            .slice(0, 40);
+          return t ? t.mag : "";
+        }
+        const joli = (x) =>
+          x !== x.toUpperCase()
+            ? x
+            : x
+                .toLowerCase()
+                .replace(/(^|[\s'-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())
+                .replace(/ (D[eu]s?|La|Les?|Et|Aux?|En|Sur) (?=\S)/g, (m) => m.toLowerCase());
+        const enseigne = (txt, logo) =>
+          chercheMag(
+            txt,
+            txt
+              .split("\n")
+              .map((l) => l.replace(/\s+/g, " ").trim())
+              .filter((l) => l.length > 1),
+            logo,
+          );
+        function chercheMag(txt, lines, logo) {
+          // en-tête (avant le 1er prix), articles, puis bas du ticket
+          const pr = lines.map((l) => !!l.match(PRICE));
+          let deb = pr.findIndex((x, i) => x && !ADRESSE.test(norm(lines[i])));
+          if (deb < 0) deb = Math.min(lines.length, 6);
+          deb = Math.min(deb, 12);
+          const Z = lines.map((l, i) => ({
+            l,
+            n: " " + norm(l).replace(/\bb\.?p\.? ?\d{2,}/g, " ") + " ",
+            w: i < deb ? 3 : pr[i] ? 0.4 : 1.5,
+            tete: i < deb,
+            // la 1re ligne d'articles sans prix lu ressemble à un en-tête
+            web: /www|https?|@|\. ?(com|fr)\b/.test(norm(l)),
+          }));
+          (logo || "")
+            .split("\n")
+            .map((l) => l.replace(/\s+/g, " ").trim())
+            .filter((l) => l.length > 1)
+            .forEach((l) => Z.push({ l, n: " " + norm(l) + " ", w: 4, tete: true, logo: true }));
+          const sc = {};
+          for (const [name, re] of BRANDS) {
+            const r = new RegExp(re),
+              amb = AMBIGU.has(name);
+            const alts = re
+              .split("|")
+              .map((alt) => SK(alt.replace(/\\[a-z]|\\\.|[?()]/g, "").replace(/\./g, "")));
+            for (const z of Z) {
+              const lettres = z.n.replace(/[^a-z]/g, "");
+              const net0 = r.test(z.n); // lu tel quel : plus sûr qu'une ressemblance
+              let ok = net0;
+              const K = SK(z.l),
+                mots = z.n.trim().split(/\s+/).map(SK);
+              if (!ok)
+                ok = alts.some((k) => {
+                  if (k.length < 4) return false;
+                  if (mots.includes(k) || (k.length >= 7 && K.includes(k))) return true;
+                  if (!z.tete) return false;
+                  // lettres mal lues : tolérées en haut du ticket seulement
+                  const tol = k.length >= 9 ? 2 : k.length >= 6 ? 1 : 0;
+                  if (z.logo && k.length >= 4 && k.length < 6 && Math.abs(K.length - k.length) < 2 && lev(K, k) <= 1) return true;
+                  if (!tol) return false;
+                  if (mots.some((m) => Math.abs(m.length - k.length) <= tol && lev(m, k) <= tol)) return true;
+                  if (k.length >= 8)
+                    for (let x = 0; x + k.length <= K.length; x++)
+                      if (lev(K.substr(x, k.length), k) <= tol) return true;
+                  return false;
+                });
+              if (!ok) continue;
+              const web = z.web ? 3 : 0;
+              if (amb) {
+                const seul = lettres.length <= norm(name).replace(/[^a-z]/g, "").length + 2;
+                sc[name] = (sc[name] || 0) + (web || (z.tete && seul ? z.w : pr.length && z.w === 0.4 ? 0 : 0.35));
+              } else sc[name] = (sc[name] || 0) + Math.max(web, z.w) * (net0 ? 1 : 0.6);
+            }
+          }
+          const T = norm(txt);
+          for (const [name, re] of INDICES) {
+            const n = (T.match(new RegExp(re.source, "g")) || []).length;
+            if (n) sc[name] = (sc[name] || 0) + Math.min(3, n * 1.5);
+          }
+          let best = Object.keys(sc).sort((a, b) => sc[b] - sc[a])[0];
+          if (best && sc[best] >= 0.8) {
+            // « Carrefour City » plutôt que « Carrefour » quand les deux sont lus
+            const plus = Object.keys(sc)
+              .filter((k) => k.startsWith(best + " "))
+              .sort((a, b) => sc[b] - sc[a])[0];
+            return { mag: plus || best, sur: sc[best] >= 1.5 };
+          }
+          // enseigne inconnue : un nom lu en haut, jamais une ligne d'article
+          const haut = Z.filter((z) => z.tete && !z.logo).slice(0, 8);
+          const net = (l) => joli(l.replace(/[^\p{L}\d '&-]/gu, "").replace(/\s+/g, " ").trim()).slice(0, 40);
+          const com = haut.find((z) => COMMERCE.test(z.n) && !/\b\d{5}\b/.test(z.n));
+          if (com) return { mag: net(com.l), sur: true };
+          const w = txt.match(/www\s?\.\s?([a-z0-9-]+)\s?\./i) || txt.match(/@([a-z0-9-]+)\./i);
+          if (w && !/gmail|orange|free|hotmail|yahoo/i.test(w[1]))
+            return { mag: w[1][0].toUpperCase() + w[1].slice(1) };
+          const so = lines.find((l) => /\b(sas|snc|sarl|sa|eurl|sasu)\b/i.test(l) && /[A-Za-z]{3}/.test(l) && !l.match(PRICE));
+          if (so) {
+            const k = net(so.replace(/\b(sas|snc|sarl|sa|eurl|sasu)\b.*$/i, "")) || net(so.replace(/\b(sas|snc|sarl|sa|eurl|sasu)\b/gi, ""));
+            if (k) return { mag: k };
+          }
+          const f = haut.find(
+            (z) =>
+              /[a-z]{4}/.test(z.n) &&
+              !ADRESSE.test(z.n) &&
+              !SKIP.test(z.n) &&
+              !/ticket|bienvenue|date|description|designation|vendeur|\d{2}[:h]\d{2}/.test(z.n) &&
+              // la dernière ligne avant les prix est souvent un article mal lu
+              (deb < 3 || z.l !== lines[deb - 1] || !/\d/.test(z.l)),
+          );
+          return { mag: f && deb < lines.length ? net(f.l) : "" };
         }
         const PRICE = {
           [Symbol.match](l) {
@@ -2866,7 +2957,7 @@
           },
         };
         const SKIP =
-          /(sous.?total|\btotal\b|\bttc\b|\bht\b|\btva\b|net a payer|a payer|montant|\bcb\b|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|rendu|monnaie|paiement|\bpaye|regle|\bdu\b ?:|avoir|fidelit|cagnotte|\bpoints?\b|solde|cumul|avantage|merci|bienvenue|au revoir|siret|siren|\brcs\b|\btel\b|telephone|fax|www|http|transaction|autoris|terminal|n° ?ticket|ticket n|caisse|caissier|hote|nb ?art|nombre d.?articles|\barticles?\b ?:?\s*\d|taux|\bbase\b|a conserver|duplicata|garantie|echange|retour)/;
+          /(sous.?total|\btotal\b|\bttc\b|\bht\b|\btva\b|net a payer|a payer|montant|\bcb\b|carte|visa|mastercard|maestro|amex|sans contact|espece|cheque|rendu|monnaie|paiement|\bpaye|regle|\bdu\b ?:|avoir|fidelit|cagnotte|\bpoints?\b|solde|cumul|avantage|\bsomme\b|eligible|titres? ?rest|bancontact|mutuelle|reste du|economi|euros? (cagnot|gagn|dispo)|hors tax|\btaxes?\b|nombre de|merci|bienvenue|au revoir|siret|siren|\brcs\b|\btel\b|telephone|fax|www|http|transaction|autoris|terminal|n° ?ticket|ticket n|caisse|caissier|hote|nb ?art|nombre d.?articles|\barticles?\b ?:?\s*\d|taux|\bbase\b|a conserver|duplicata|garantie|echange|retour)/;
         const JUNK =
           /\b(code|codes|barre|barres|ean|gtin|information|informations|info|infos|mention|legal|tva|taux|montant|total|ttc|ht|conserver|rembourse\w*|garantie|client|cliente|carte|fidelite|points?|avantages?|economis\w*|merci|www|http|tel|telephone|siret|siren|rcs|capital|naf|ape|sas|snc|sarl|ticket|caisse|caissier|ref|reference|articles?|nombre|qte|quantite|unitaire|offre|offert|vente|retour|echange|horaires?|ouvert|magasin|date|heure|tpe|terminal|contact|cb|visa|mastercard|solde|rendu|monnaie|paiement|paye|regle|transaction|autorisation|numero|n°|identifiant|commande|facture|duplicata|copie|signature|debit|credit|euros?|devise|scan|scanne|operation|cumul|coupon|remise|reduction)\b/;
         const FUNC =
@@ -3066,8 +3157,8 @@
           });
         const nomCarb = (c) =>
           c.type + (c.litres ? ` · ${nb(c.litres, 2)} L à ${nb(c.pu, 3)} €/L` : "");
-        function parseTicket(txt) {
-          const t = parseAchats(txt),
+        function parseTicket(txt, logo) {
+          const t = parseAchats(txt, logo),
             c = parseCarburant(txt);
           if (!c) return t;
           const plein = {
@@ -3106,19 +3197,43 @@
           if (!t.mag) t.mag = "Station-service";
           return t;
         }
-        function parseAchats(txt) {
+        // Mots du bas de ticket, même avec une lettre mal lue
+        const BAS =
+          "montant,bancaire,monnaie,paiement,especes,fidelite,cagnotte,avantages,eligible,economise,disponible".split(",");
+        const motBas = (n) =>
+          n.split(/[^a-z0-9|!]+/).some((m) => {
+            const k = SK(m);
+            return k.length >= 6 && BAS.some((b) => lev(k, SK(b)) <= 1);
+          });
+        // La ligne du total arrête la liste des articles
+        const estTotal = (n) =>
+          /\b[t7][o0]t[a4][l1i|!]?\b|\b[il1][o0]tal\b|net a payer|\ba payer\b|montant du\b|a regler|reste a payer/.test(n) &&
+          !/sous|economi|remise|avantage|fidel|tva|\bht\b/.test(n);
+        // Tableau de TVA : « A 5,5 % 8,28 0,46 8,74 »
+        const estTva = (l) => {
+          const q = (l.match(/\d{1,4}\s?[.,]\s?\d{1,2}(?!\d)/g) || []).length;
+          const mots = (l.match(/\p{L}{4,}/gu) || []).length;
+          return (/%/.test(l) && q >= 2 && mots < 2) || (q >= 3 && !mots);
+        };
+        function parseAchats(txt, logo) {
+          const brut = txt;
           txt = cleanOCR(txt);
           const lines = txt
             .split("\n")
             .map((l) => l.replace(/\s+/g, " ").trim())
             .filter((l) => l.length > 1);
-          const mag = findStore(txt, lines);
+          let mag = chercheMag(txt, lines, logo).mag;
           let date = today();
-          const dm = txt.match(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})\b/);
-          if (dm) {
-            const y = dm[3].length === 2 ? "20" + dm[3] : dm[3];
-            if (+dm[2] >= 1 && +dm[2] <= 12 && +dm[1] >= 1 && +dm[1] <= 31)
-              date = `${y}-${dm[2]}-${dm[1]}`;
+          // la date se lit sur le texte brut : « 28.12.26 » n'est pas un prix
+          for (const dm of brut.matchAll(
+            /(?<!\d)(\d{2}) ?[\/.,-] ?(\d{2}) ?[\/.,-] ?(20\d{2}|\d{2})(?!\d)/g,
+          )) {
+            const y = dm[3].length === 2 ? "20" + dm[3] : dm[3],
+              x = `${y}-${dm[2]}-${dm[1]}`;
+            if (+dm[2] >= 1 && +dm[2] <= 12 && +dm[1] >= 1 && +dm[1] <= 31 && y > "2015" && x <= today()) {
+              date = x;
+              break;
+            }
           }
           const info = {
             adresse: [],
@@ -3143,7 +3258,20 @@
           const items = [];
           let total = 0,
             pay = 0,
+            net = 0,
+            fin = false,
             pend = null;
+          const queue = [], // lignes lues après le total
+            apres = [], // remises lues après le total
+            sansPrix = [];
+          const vals = {};
+          lines.forEach((l) => {
+            const m = l.match(PRICE);
+            if (m) {
+              const v = toP(m[1], m[2]).toFixed(2);
+              vals[v] = (vals[v] || 0) + 1;
+            }
+          });
           for (const l of lines) {
             const n = norm(l);
             const pm = l.match(PRICE);
@@ -3166,6 +3294,10 @@
               ))
             )
               info.transaction = tm[1];
+            if (items.length && estTotal(n)) {
+              fin = true;
+              if (/net a payer|reste a payer/.test(n) && pr > 0) net = pr;
+            }
             if (
               /(net a payer|total ttc|total a payer|a payer|montant ttc|montant total|total facture|a regler|\btotal\b)/.test(
                 n,
@@ -3196,7 +3328,7 @@
               /remise|reduction|promo|bon d|coupon|offert|immediat/.test(n) &&
               pr
             ) {
-              info.remises.push({
+              (fin ? apres : info.remises).push({
                 label: l
                   .replace(/-?\d{1,4}\s?[.,]\s?\d{2}(?!\d).*$/, "")
                   .replace(/[-€]+\s*$/, "")
@@ -3211,9 +3343,24 @@
               pend = null;
               continue;
             }
-            if (SKIP.test(n)) {
+            if (SKIP.test(n) || estTotal(n) || estTva(l) || (fin && motBas(n))) {
+              // total sans son libellé exact, ex. « TOTAL 4 ARTICLES 7,83 »
+              if (estTotal(n) && pr > 0) total = Math.max(total, pr);
               pend = null;
               continue;
+            }
+            // un montant égal à la somme de tout ce qui précède, et répété plus
+            // loin, est le total même si son libellé est illisible
+            if (!fin && pr > 0 && items.length > 1 && vals[pr.toFixed(2)] > 1) {
+              const so =
+                items.reduce((a, i) => a + i.prix, 0) +
+                info.remises.reduce((a, x) => a + x.montant, 0);
+              if (Math.abs(so - pr) < 0.015) {
+                fin = true;
+                total = Math.max(total, pr);
+                pend = null;
+                continue;
+              }
             }
             if (/\d{1,2}[:h]\d{2}/.test(l) && !pm) continue;
             const weight =
@@ -3222,6 +3369,7 @@
             const letters = (name.match(/\p{L}/gu) || []).length;
             if (!pm) {
               pend = isProduct(l) ? l : null;
+              if (pend && !fin) sansPrix.push([items.length, l]);
               continue;
             }
             if ((weight && pend) || (letters < 2 && pend)) {
@@ -3256,7 +3404,7 @@
               pr = r.pr;
             }
             if (!isProduct(name)) continue;
-            items.push({
+            (fin ? queue : items).push({
               nom: name[0].toUpperCase() + name.slice(1).toLowerCase(),
               prix: pr,
               qte,
@@ -3265,9 +3413,44 @@
             });
           }
           if (!total && pay) total = pay;
+          {
+            const S1 = items.reduce((a, i) => a + i.prix, 0),
+              R1 = info.remises.reduce((a, x) => a + x.montant, 0),
+              R2 = apres.reduce((a, x) => a + x.montant, 0),
+              Q = queue.reduce((a, i) => a + i.prix, 0),
+              eg = (a, b) => b > 0 && Math.abs(a - b) < 0.02;
+            // plusieurs totaux par rayon : la suite compte si elle seule fait le compte
+            if (queue.length && !eg(S1 + R1, total) && eg(S1 + Q + R1, total))
+              items.push(...queue);
+            // bon de réduction entre « total » et « net à payer » ; sinon, une
+            // remise lue après le total est un simple rappel
+            if (R2 && net && net < total && !eg(S1 + R1, net)) {
+              info.remises.push(...apres);
+              total = net;
+            } else if (net && eg(S1 + R1, net)) total = net;
+            // prix lu sans virgule : « 244 » pour 2,44, si le compte tombe juste
+            const manque = Math.round((total - S1 - R1) * 100) / 100;
+            if (total && manque > 0.02) {
+              const c = sansPrix
+                .map(([k, l]) => {
+                  const m = l.match(/^(.*\p{L}.*?)\s+(\d{3,4})\D{0,2}$/u);
+                  return m && { k, nom: m[1].trim(), prix: +m[2] / 100 };
+                })
+                .filter((x) => x && Math.abs(x.prix - manque) < 0.02);
+              if (c.length === 1)
+                items.splice(c[0].k, 0, {
+                  nom: c[0].nom[0].toUpperCase() + c[0].nom.slice(1).toLowerCase(),
+                  prix: manque,
+                  qte: 1,
+                  cat: guess(c[0].nom, catsOf(S.cur)),
+                  on: true,
+                });
+            }
+            mag = magConnu(info) || mag;
+          }
           const sum = items.reduce((a, i) => a + i.prix, 0);
           const rem = info.remises.reduce((a, r) => a + r.montant, 0);
-          if (items.length > 2) {
+          if (items.length > 2 && !(total && Math.abs(sum + rem - total) < 0.02)) {
             const big = items.find(
               (i) => Math.abs(i.prix - (sum - i.prix)) < 0.02,
             );
@@ -3280,6 +3463,8 @@
             const alt = [];
             for (const l of lines) {
               const n = norm(l);
+              if ((alt.length || items.length) && estTotal(n)) break;
+              if (SKIP.test(n) || estTva(l)) continue;
               if (
                 /sous.?total|\btotal\b|\bttc\b|\btva\b|a payer|\bcb\b|carte|visa|espece|rendu|monnaie|fidelit|cagnotte|\bpoints?\b|remise|siret|\btel\b/.test(
                   n,
@@ -3569,31 +3754,223 @@
           g.drawImage(img, -dw / 2, -dh / 2, dw, dh);
           return c;
         }
+        // Chaque zone est comparée au blanc du papier autour d'elle : une ombre
+        // ou un bord sombre n'efface plus la colonne des prix
         function enhance(c) {
-          const g = c.getContext("2d");
-          const d = g.getImageData(0, 0, c.width, c.height),
-            a = d.data;
-          const hist = new Array(256).fill(0);
-          for (let i = 0; i < a.length; i += 4) {
-            const v = (a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114) | 0;
-            a[i] = v;
-            hist[v]++;
+          const g = c.getContext("2d"),
+            w = c.width,
+            h = c.height;
+          const d = g.getImageData(0, 0, w, h),
+            a = d.data,
+            G = new Uint8Array(w * h);
+          for (let i = 0, k = 0; k < G.length; i += 4, k++)
+            G[k] = (a[i] * 77 + a[i + 1] * 150 + a[i + 2] * 29) >> 8;
+          // léger lissage 3 × 3 contre le grain de la photo
+          const F = new Float32Array(w * h);
+          for (let y = 0; y < h; y++)
+            for (let x = 0; x < w; x++) {
+              const y0 = (y ? y - 1 : y) * w,
+                y1 = y * w,
+                y2 = (y < h - 1 ? y + 1 : y) * w,
+                l = x ? x - 1 : x,
+                q = x < w - 1 ? x + 1 : x;
+              F[y1 + x] =
+                (G[y0 + l] + G[y0 + q] + G[y2 + l] + G[y2 + q] +
+                  2 * (G[y0 + x] + G[y2 + x] + G[y1 + l] + G[y1 + q]) +
+                  4 * G[y1 + x]) / 16;
+            }
+          // blanc du papier par carré, puis lissé entre voisins
+          const B = Math.max(16, Math.round(w / 45)),
+            bw = Math.ceil(w / B),
+            bh = Math.ceil(h / B);
+          let P = new Float32Array(bw * bh);
+          const H = new Uint32Array(256);
+          for (let by = 0; by < bh; by++)
+            for (let bx = 0; bx < bw; bx++) {
+              H.fill(0);
+              let n = 0;
+              for (let y = by * B; y < Math.min(h, by * B + B); y += 2)
+                for (let x = bx * B; x < Math.min(w, bx * B + B); x += 2) {
+                  H[F[y * w + x] | 0]++;
+                  n++;
+                }
+              let v = 255,
+                k = 0;
+              while (v > 0 && (k += H[v]) < n * 0.15) v--;
+              P[by * bw + bx] = v;
+            }
+          const vois = (f) => {
+            const Q = new Float32Array(P.length);
+            for (let y = 0; y < bh; y++)
+              for (let x = 0; x < bw; x++) {
+                const L = [];
+                for (let v = -1; v < 2; v++)
+                  for (let u = -1; u < 2; u++)
+                    if (y + v >= 0 && y + v < bh && x + u >= 0 && x + u < bw)
+                      L.push(P[(y + v) * bw + x + u]);
+                Q[y * bw + x] = f(L);
+              }
+            P = Q;
+          };
+          vois((L) => Math.max(...L));
+          vois((L) => L.reduce((x, y) => x + y, 0) / L.length);
+          vois((L) => L.reduce((x, y) => x + y, 0) / L.length);
+          const R = new Float32Array(w * h);
+          H.fill(0);
+          for (let y = 0; y < h; y++) {
+            const fy = Math.max(0, Math.min(bh - 1, (y + 0.5) / B - 0.5)),
+              y0 = fy | 0,
+              y1 = Math.min(bh - 1, y0 + 1),
+              ty = fy - y0;
+            for (let x = 0; x < w; x++) {
+              const fx = Math.max(0, Math.min(bw - 1, (x + 0.5) / B - 0.5)),
+                x0 = fx | 0,
+                x1 = Math.min(bw - 1, x0 + 1),
+                tx = fx - x0;
+              const p =
+                (P[y0 * bw + x0] * (1 - tx) + P[y0 * bw + x1] * tx) * (1 - ty) +
+                (P[y1 * bw + x0] * (1 - tx) + P[y1 * bw + x1] * tx) * ty;
+              const v = Math.min(255, (F[y * w + x] / Math.max(40, p)) * 255);
+              R[y * w + x] = v;
+              H[v | 0]++;
+            }
           }
-          const tot = a.length / 4;
           let lo = 0,
-            hi = 255,
             acc = 0;
-          while (acc < tot * 0.02 && lo < 255) acc += hist[lo++];
-          acc = 0;
-          while (acc < tot * 0.02 && hi > 0) acc += hist[hi--];
-          const span = Math.max(1, hi - lo);
-          for (let i = 0; i < a.length; i += 4) {
-            let v = ((a[i] - lo) * 255) / span;
-            v = v < 0 ? 0 : v > 255 ? 255 : v;
-            v = 255 * Math.pow(v / 255, 1.4);
-            a[i] = a[i + 1] = a[i + 2] = v;
+          while (acc < w * h * 0.015 && lo < 150) acc += H[lo++];
+          const hi = 232;
+          for (let k = 0, i = 0; k < R.length; k++, i += 4) {
+            let v = (R[k] - lo) / (hi - lo);
+            v = v < 0 ? 0 : v > 1 ? 1 : v;
+            a[i] = a[i + 1] = a[i + 2] = 255 * v;
           }
           g.putImageData(d, 0, 0);
+        }
+        // Le logo en haut du ticket : gros caractères, parfois blancs sur noir.
+        // On le relit à part, réduit et, au besoin, en négatif.
+        function logos(src) {
+          const w = src.width,
+            h = Math.min(src.height, Math.round(Math.max(w * 0.42, src.height * 0.2)));
+          const d = src.getContext("2d").getImageData(0, 0, w, h).data;
+          const noir = (x, y) => d[(y * w + x) * 4] < 110;
+          const vue = (x, y, ww, hh, haut, neg) => {
+            const k = haut / hh,
+              c = document.createElement("canvas"),
+              m = 24;
+            c.width = Math.round(ww * k) + 2 * m;
+            c.height = Math.round(hh * k) + 2 * m;
+            const g = c.getContext("2d");
+            g.fillStyle = neg ? "#000" : "#fff";
+            g.fillRect(0, 0, c.width, c.height);
+            g.imageSmoothingQuality = "high";
+            g.drawImage(src, x, y, ww, hh, m, m, ww * k, hh * k);
+            if (neg) {
+              const im = g.getImageData(0, 0, c.width, c.height);
+              for (let i = 0; i < im.data.length; i += 4)
+                for (let j = 0; j < 3; j++) im.data[i + j] = 255 - im.data[i + j];
+              g.putImageData(im, 0, 0);
+            }
+            return c;
+          };
+          const out = [];
+          // bandeau noir : des lignes de la photo où le noir domine
+          const lig = [];
+          for (let y = 0; y < h; y += 2) {
+            let n = 0;
+            for (let x = 0; x < w; x += 4) n += noir(x, y);
+            lig.push(n / (w / 4));
+          }
+          let a = -1,
+            best = null;
+          for (let i = 0; i <= lig.length; i++) {
+            if (i < lig.length && lig[i] > 0.22) {
+              if (a < 0) a = i;
+            } else if (a >= 0) {
+              if ((i - a) * 2 > w * 0.045 && (!best || i - a > best[1] - best[0]))
+                best = [a, i];
+              a = -1;
+            }
+          }
+          if (best) {
+            const y0 = best[0] * 2,
+              y1 = Math.min(h, best[1] * 2);
+            let x0 = w,
+              x1 = 0;
+            for (let x = 0; x < w; x += 3) {
+              let n = 0;
+              for (let y = y0; y < y1; y += 3) n += noir(x, y);
+              if (n / ((y1 - y0) / 3) > 0.35) {
+                x0 = Math.min(x0, x);
+                x1 = Math.max(x1, x);
+              }
+            }
+            if (x1 - x0 > w * 0.12)
+              out.push(vue(x0, y0, x1 - x0, y1 - y0, 74, true));
+          }
+          // logo entouré d'un trait : on isole les grosses lettres et on efface
+          // le cadre, que le moteur prendrait pour un dessin
+          const q = Math.max(2, Math.round(w / 500)),
+            gw = Math.floor(w / q),
+            gh = Math.floor(h / q),
+            vu = new Uint8Array(gw * gh);
+          const lettres = [];
+          for (let s0 = 0; s0 < vu.length; s0++) {
+            if (vu[s0] || !noir((s0 % gw) * q, ((s0 / gw) | 0) * q)) continue;
+            const pile = [s0],
+              pts = [];
+            let ax = gw,
+              ay = gh,
+              zx = 0,
+              zy = 0;
+            vu[s0] = 1;
+            while (pile.length) {
+              const k = pile.pop(),
+                x = k % gw,
+                y = (k / gw) | 0;
+              pts.push(k);
+              ax = Math.min(ax, x);
+              zx = Math.max(zx, x);
+              ay = Math.min(ay, y);
+              zy = Math.max(zy, y);
+              for (const [u, v] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]])
+                if (u >= 0 && v >= 0 && u < gw && v < gh && !vu[v * gw + u] && noir(u * q, v * q)) {
+                  vu[v * gw + u] = 1;
+                  pile.push(v * gw + u);
+                }
+            }
+            const lw = zx - ax + 1,
+              lh = zy - ay + 1;
+            // assez haut pour un logo, assez plein pour ne pas être un cadre
+            if (lh > gw * 0.045 && lh < gw * 0.3 && pts.length > lw * lh * 0.22 && lw < gw * 0.6)
+              lettres.push({ pts, ax, ay, zx, zy });
+          }
+          if (lettres.length > 1 && lettres.length < 30) {
+            const X0 = Math.min(...lettres.map((l) => l.ax)),
+              X1 = Math.max(...lettres.map((l) => l.zx)) + 1,
+              Y0 = Math.min(...lettres.map((l) => l.ay)),
+              Y1 = Math.max(...lettres.map((l) => l.zy)) + 1;
+            const c = document.createElement("canvas");
+            c.width = X1 - X0;
+            c.height = Y1 - Y0;
+            const g = c.getContext("2d");
+            g.fillStyle = "#fff";
+            g.fillRect(0, 0, c.width, c.height);
+            g.fillStyle = "#000";
+            for (const l of lettres)
+              for (const k of l.pts) g.fillRect((k % gw) - X0, ((k / gw) | 0) - Y0, 1, 1);
+            const f = document.createElement("canvas"),
+              z = Math.min(1.5, 60 / c.height);
+            f.width = Math.round(c.width * z) + 60;
+            f.height = Math.round(c.height * z) + 60;
+            const o = f.getContext("2d");
+            o.fillStyle = "#fff";
+            o.fillRect(0, 0, f.width, f.height);
+            o.imageSmoothingQuality = "high";
+            o.drawImage(c, 30, 30, c.width * z, c.height * z);
+            out.push(f);
+          }
+          out.push(vue(0, 0, w, h, Math.round((h * 620) / w), false));
+          return out;
         }
         async function runOCR(src) {
           open(
@@ -3624,9 +4001,40 @@
               tessedit_pageseg_mode: "4",
               preserve_interword_spaces: "1",
             });
-            const r = await w.recognize(src);
+            let r = await w.recognize(src);
+            // la colonne des prix a pu être sautée : si le compte n'y est pas,
+            // on relit le ticket ligne par ligne et on garde la meilleure lecture
+            const juste = (x) => {
+              const t = parseTicket(x),
+                v =
+                  t.items.reduce((a, i) => a + i.prix, 0) +
+                  t.info.remises.reduce((a, y) => a + y.montant, 0);
+              return t.items.length && t.total && Math.abs(v - t.total) < 0.02
+                ? 1000
+                : x.split("\n").filter((l) => l.match(PRICE)).length;
+            };
+            const n1 = juste(r.data.text);
+            if (n1 < 1000) {
+              const p = document.getElementById("pg");
+              if (p) p.textContent = "Deuxième lecture pour vérifier…";
+              await w.setParameters({ tessedit_pageseg_mode: "6" });
+              const r2 = await w.recognize(src);
+              if (juste(r2.data.text) > n1) r = r2;
+            }
+            let logo = "";
+            if (!enseigne(r.data.text).sur && src.getContext) {
+              const p = document.getElementById("pg");
+              if (p) p.textContent = "Lecture de l'enseigne…";
+              try {
+                await w.setParameters({ tessedit_pageseg_mode: "11" });
+                for (const c of logos(src)) {
+                  logo += (await w.recognize(c)).data.text + "\n";
+                  if (enseigne(r.data.text, logo).sur) break;
+                }
+              } catch (e) {}
+            }
             await w.terminate();
-            const t = parseTicket(r.data.text);
+            const t = parseTicket(r.data.text, logo);
             reviewTicket(t, r.data.text);
           } catch (e) {
             open(
@@ -3635,9 +4043,12 @@
           }
         }
 
+        const listeMags = () =>
+          `<datalist id="mags">${[...new Set([...S.tickets.map((t) => t.mag).filter(Boolean), ...BRANDS.map((b) => b[0])])].map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`;
         function reviewTicket(t, raw) {
+          const magLu = t.mag;
           const draw = () => {
-            open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" value="${esc(t.mag)}"></div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div><label>Payé avec</label><select id="tcp">${surBo(t.cpt)}</select>
+            open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" list="mags" placeholder="Nom du magasin" value="${esc(t.mag)}">${listeMags()}</div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div><label>Payé avec</label><select id="tcp">${surBo(t.cpt)}</select>
  ${t.items.length ? "" : '<p class="muted">Aucun article reconnu. Essaie une photo plus nette, à plat et bien éclairée.</p>'}
  ${t.items
    .map(
@@ -3751,6 +4162,8 @@
                 n: sel.length,
                 info: t.info || null,
                 suivi: S.cur,
+                // nom corrigé à la main : retenu pour les prochains tickets
+                ...(mag && mag !== magLu ? { magOk: 1 } : {}),
               });
               const lr = ligneRemise(
                 S.tickets[S.tickets.length - 1],
@@ -4102,7 +4515,7 @@
           };
           const remV = () => Math.round(Math.abs(num(v.rem)) * 100) / 100;
           const draw = () => {
-            open(`<b style="font-size:20px">Modifier le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="em" value="${esc(v.mag)}"></div><div><label>Date</label><input id="ed" type="date" value="${esc(v.date)}"></div></div>
+            open(`<b style="font-size:20px">Modifier le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="em" list="mags" value="${esc(v.mag)}"></div><div><label>Date</label><input id="ed" type="date" value="${esc(v.date)}"></div></div>${listeMags()}
  ${S.suivis.length > 1 ? `<label>Suivi</label><select id="es">${S.suivis.map((x) => `<option value="${esc(x.id)}" ${x.id === v.suivi ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</select>` : ""}
  <label>Payé avec</label><select id="ecp">${surBo(v.cpt)}</select>
  <label>Articles</label>${v.items
@@ -4220,6 +4633,7 @@
               const ix = S.dep.findIndex((d) => d.ticket === id);
               const autres = S.dep.filter((d) => d.ticket !== id);
               autres.splice(ix < 0 ? autres.length : ix, 0, ...neufs);
+              if (mag && mag !== t.mag) t.magOk = 1;
               t.mag = mag;
               t.date = date;
               if (v.suivi !== suivi0) t.suivi = v.suivi;
