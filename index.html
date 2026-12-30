@@ -2645,7 +2645,7 @@
 
         function addMenu() {
           open(`<div class="row"><b class="grow">Ajouter une dépense</b><select id="cur" style="width:50%">${S.suivis.map((s) => `<option value="${esc(s.id)}" ${s.id === S.cur ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></div>
- <button class="btn" id="scan" style="padding:24px">Scanner un ticket<br><span style="font-weight:500;font-size:14px">chaque article classé automatiquement</span></button>
+ <button class="btn" id="scan" style="padding:24px">Scanner un ticket<br><span style="font-weight:500;font-size:14px">courses ou carburant, classé automatiquement</span></button>
  <div class="grid3"><button class="btn alt" id="gal">Galerie</button><button class="btn alt" id="pdf">PDF</button><button class="btn alt" id="man">À la main</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="arev" style="color:#0fa57c">+ Revenu</button><button class="btn alt" id="arec">Récurrente</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="aepa" style="color:#0fa57c">+ Épargne</button><button class="btn alt" id="repa">− Reprendre</button></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button class="btn alt" id="avo">→ Virer ${BO}</button><button class="btn alt" id="avi" style="color:#0fa57c">← Reçu ${BO}</button></div>`);
           document.getElementById("avo").onclick = () => virForm(null, "out");
           document.getElementById("avi").onclick = () => virForm(null, "in");
@@ -2728,6 +2728,9 @@
           ["BP", "\\bbp\\b"],
           ["Shell", "\\bshell\\b"],
           ["Avia", "\\bavia\\b"],
+          ["Elan", "\\belan\\b"],
+          ["Agip", "\\bagip\\b"],
+          ["Dyneff", "dyneff"],
           ["Norauto", "norauto"],
           ["Feu Vert", "feu vert"],
           ["Speedy", "speedy"],
@@ -2770,6 +2773,8 @@
           return p[n];
         }
         function findStore(txt, lines) {
+          // « BP 40012 » dans une adresse est une boîte postale, pas la station
+          txt = txt.replace(/\bB\.?P\.? ?\d{2,}/g, " ");
           const T = " " + norm(txt) + " ";
           const C = SK(txt);
           const head = SK(lines.slice(0, 8).join(" "));
@@ -2928,7 +2933,180 @@
             .replace(/[€]\s*$/gm, "€")
             .replace(/[|]/g, " ");
         }
+        // ---- Tickets de carburant
+        const CARB = [
+          ["E85", /super ?ethanol|\be ?85\b|\bethanol\b/],
+          ["SP98", /[s5]\.?p\.? ?98|sans plomb 98|super 98/],
+          ["SP95-E10", /[s5]\.?p\.? ?9[5s][ -]*\(?e ?[1il][0o]\b|\be10\b|sans plomb 95 ?-?e10/],
+          ["SP95", /[s5]\.?p\.? ?9[5s]|sans plomb 95|super 95/],
+          ["Gazole", /ga[zs2][o0][l1i]e?\b|gas ?-?oil|\bdiesel\b|\bb7\b/],
+          ["GPL", /\bgplc?\b/],
+          ["AdBlue", /\bad ?blue\b/],
+        ];
+        // Litres × prix au litre = montant : ce calcul retrouve les bons chiffres
+        // quelle que soit la mise en page de la station
+        function parseCarburant(txt) {
+          const lines = txt
+            .split("\n")
+            .map((l) => l.replace(/\s+/g, " ").trim())
+            .filter(Boolean);
+          const T = norm(txt);
+          const ty = CARB.find(([, re]) => re.test(T));
+          const pompe = /\bpompe\b|carburant|\bpiste\b|distributeur/.test(T);
+          if (!ty && !pompe) return null;
+          const N = [];
+          let titre = "";
+          lines.forEach((l) => {
+            const n = norm(l);
+            // un nombre seul sur sa ligne prend le libellé de la ligne d'avant
+            const lettres = (n.replace(/eur|€|\bl\b/g, "").match(/[a-z]/g) || [])
+              .length;
+            const ctx = lettres < 3 ? titre + " " + n : n;
+            if (lettres >= 3) titre = /\d[.,]\d{2}/.test(n) ? "" : n;
+            if (/\bkg\b|autoris|maxi|plafond|capital|\btel\b|siret/.test(ctx))
+              return;
+            const fPU = /prix ?(unit|\/|au|du|par)|\bp\.? ?u\b|unitaire|(€|eur|euros?|e) ?\/ ?l|\/ ?litre/;
+            const fV = /volume|\bvol\b|quantite|\bqte\b|litres?\b|\blitrage|\d ?l\b/;
+            const fT =
+              /\btotal\b|montant|a payer|\bnet\b|\bttc\b|\bcb\b|carte|\bregle|\bdebit/;
+            const taxe = /\bht\b|\btva\b|taxe|hors/.test(ctx);
+            const rem = /remise|reduction|cagnot|fidel|avantage/.test(ctx);
+            const re = /(\d{1,3}) ?[.,] ?(\d{2,3})(?!\d|[.,\/-]\d)/g;
+            let m;
+            while ((m = re.exec(l))) {
+              if (/[\d][.,\/:-]$/.test(l.slice(0, m.index))) continue;
+              const apres = norm(l.slice(m.index + m[0].length, m.index + m[0].length + 9));
+              if (/^ ?%/.test(apres)) continue;
+              const u = /^ ?(€|eur|euros?|e)? ?\/ ?l/.test(apres),
+                lit = !u && /^ ?(l|litres?|ltr)\b/.test(apres);
+              N.push({
+                v: parseFloat(m[1] + "." + m[2]),
+                d: m[2].length,
+                pu: u || (!lit && fPU.test(ctx)),
+                vol: lit || (!u && fV.test(ctx)),
+                tot: !taxe && !rem && !u && !lit && fT.test(ctx),
+                taxe,
+                rem,
+                cb: /\bcb\b|carte|a payer|\bregle|\bdebit/.test(ctx),
+              });
+            }
+            // virgule perdue à la lecture : « 1789 €/L », « 3245 L »
+            const p0 = n.match(/\b([0-3]\d{3}) ?(?:€|eur|e)? ?\/ ?l/);
+            if (p0) N.push({ v: +p0[1] / 1000, d: 3, pu: true });
+          });
+          let best = null;
+          for (const a of N)
+            for (const u of N) {
+              if (a === u || a.taxe || u.taxe || a.rem || u.rem) continue;
+              if (!(a.v >= 1.5 && a.v <= 200 && u.v >= 0.4 && u.v <= 3.5)) continue;
+              if (!u.pu && u.d < 3) continue;
+              for (const t of N) {
+                if (t === a || t === u || t.d !== 2 || t.taxe || t.rem) continue;
+                const e = Math.abs(a.v * u.v - t.v);
+                if (e > (u.d === 3 ? 0.021 : a.v * 0.0051 + 0.01)) continue;
+                const sc =
+                  (a.vol ? 2 : 0) +
+                  (u.pu ? 2 : 0) +
+                  (u.d === 3 ? 2 : 0) +
+                  (t.tot ? 1 : 0) -
+                  e * 10;
+                if (sc >= 1.5 && (!best || sc > best.sc))
+                  best = { sc, l: a.v, pu: u.v, tot: t.v };
+              }
+            }
+          // type illisible : il faut un calcul sûr, sinon une pub « carburant »
+          // sur un ticket de courses suffirait à tromper l'app
+          if (!ty && !(best && best.sc >= 4)) return null;
+          const lus = N.filter((x) => x.tot && x.d === 2 && x.v >= 1).map((x) => x.v);
+          const paye = N.filter((x) => x.cb && x.tot && x.d === 2 && x.v >= 1).map(
+            (x) => x.v,
+          );
+          const total = lus.length ? Math.max(...lus) : 0;
+          if (!best) {
+            const a = N.find((x) => x.vol && !x.pu && x.v >= 1.5 && x.v <= 200),
+              u = N.find((x) => x.pu && x.v >= 0.4 && x.v <= 3.5);
+            if (!pompe && !(a || u)) return null;
+            if (total) {
+              // deux chiffres sur trois suffisent, s'ils sont plausibles
+              const pu = u ? u.v : a ? total / a.v : 0;
+              const l = a ? a.v : u ? total / u.v : 0;
+              const ok = l && pu >= 0.4 && pu <= 3.5 && Math.abs(l * pu - total) < 0.03;
+              best = { l: ok ? l : 0, pu: ok ? pu : 0, tot: total };
+            } else if (a && u)
+              best = {
+                l: a.v,
+                pu: u.v,
+                tot: Math.round(a.v * u.v * 100) / 100,
+                calc: true,
+              };
+            else return null;
+          }
+          const net = paye.length ? Math.min(...paye) : best.tot;
+          return {
+            type: ty ? ty[0] : "Carburant",
+            litres: Math.round(best.l * 100) / 100,
+            pu: Math.round(best.pu * 1000) / 1000,
+            montant: best.tot,
+            calc: !!best.calc,
+            sur: best.sc > 0, // litres × prix = montant vérifié
+            total: Math.max(total, best.tot),
+            // remise à la caisse : on paie moins que litres × prix
+            remise:
+              net < best.tot - 0.02 &&
+              net > best.tot * 0.6 &&
+              /remise|reduction|avantage/.test(T)
+                ? Math.round((best.tot - net) * 100) / 100
+                : 0,
+          };
+        }
+        const nb = (v, d) =>
+          v.toLocaleString("fr-FR", {
+            minimumFractionDigits: d,
+            maximumFractionDigits: d,
+          });
+        const nomCarb = (c) =>
+          c.type + (c.litres ? ` · ${nb(c.litres, 2)} L à ${nb(c.pu, 3)} €/L` : "");
         function parseTicket(txt) {
+          const t = parseAchats(txt),
+            c = parseCarburant(txt);
+          if (!c) return t;
+          const plein = {
+            nom: nomCarb(c),
+            prix: c.montant,
+            qte: 1,
+            cat: guess("carburant essence gazole", catsOf(S.cur)),
+            on: true,
+          };
+          // achats en boutique sur le même ticket : gardés si le compte y est
+          const reste = Math.round((c.total - c.montant) * 100) / 100;
+          const autres = t.items.filter(
+            (i) =>
+              !CARB.some(([, re]) => re.test(norm(i.nom))) &&
+              !/pompe|litre|volume|quantite|prix|carburant|montant/.test(norm(i.nom)) &&
+              Math.abs(i.prix - c.montant) > 0.01,
+          );
+          // plusieurs vrais articles et aucun calcul litres × prix qui tombe juste :
+          // c'est un ticket de courses avec une publicité pour le carburant
+          if (!c.sur && autres.length > 1) return t;
+          const boutique =
+            reste > 0.02 &&
+            Math.abs(autres.reduce((a, i) => a + i.prix, 0) - reste) < 0.02;
+          t.items = boutique ? [plein, ...autres] : [plein];
+          if (!boutique)
+            t.info.remises = c.remise
+              ? [{ label: "Remise carburant", montant: -c.remise }]
+              : [];
+          t.total = Math.round((c.total - (boutique ? 0 : c.remise)) * 100) / 100;
+          t.info.carburant = {
+            type: c.type,
+            litres: c.litres,
+            pu: c.pu,
+            calc: c.calc,
+          };
+          if (!t.mag) t.mag = "Station-service";
+          return t;
+        }
+        function parseAchats(txt) {
           txt = cleanOCR(txt);
           const lines = txt
             .split("\n")
@@ -3863,6 +4041,14 @@
         function infoHtml(i) {
           if (!i) return "";
           const r = [];
+          if (i.carburant) {
+            const c = i.carburant;
+            r.push(["Carburant", esc(c.type)]);
+            if (c.litres) {
+              r.push(["Volume", nb(c.litres, 2) + " L"]);
+              r.push(["Prix au litre", nb(c.pu, 3) + " €"]);
+            }
+          }
           if (i.adresse && i.adresse.length)
             r.push(["Adresse", i.adresse.map(esc).join("<br>")]);
           if (i.tel) r.push(["Téléphone", esc(i.tel)]);
