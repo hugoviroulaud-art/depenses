@@ -1277,6 +1277,22 @@
           const x = av > 0 ? `<br>${eur(av)} de dépenses à venir déjà réservés` : "";
           return `<div class="sub" id="pj" style="margin-top:2px">${dispo >= 0 ? `soit <b style="color:#fff">${eur(Math.floor((dispo / j) * 100) / 100)} par jour</b> jusqu'au ${q}` : `Il manque ${eur(-dispo)} pour tenir jusqu'au ${q}`}${x}</div>`;
         }
+        // Part de chaque compte dans une liste de dépenses (hors virements)
+        const parts = (l) => {
+          const v = l.filter((d) => !d.vir),
+            f = (bo) => r2(v.reduce((a, d) => a + (!!d.cpt === bo ? d.prix : 0), 0));
+          return { cm: f(false), bo: f(true), a2: v.some((d) => d.cpt) };
+        };
+        const partsTxt = (l) => {
+          const p = parts(l);
+          if (!p.a2) return "";
+          return [
+            Math.abs(p.cm) > 0.004 ? `Crédit Mutuel ${eur(p.cm)}` : "",
+            Math.abs(p.bo) > 0.004 ? `${BO} ${eur(p.bo)}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+        };
         // Grande carte de l'accueil : le reste du compte choisi
         const choixCpt = () =>
           `<div class="row" role="group" aria-label="Compte affiché" style="gap:4px;background:#0000002e;border-radius:999px;padding:4px;margin-bottom:12px;position:relative;z-index:1">${[["", "Crédit Mutuel"], ["bo", BO]].map(([v, n]) => `<button data-vc="${v}" aria-pressed="${(S.vueCpt || "") === v}" style="flex:1;border:0;border-radius:999px;padding:11px 6px;font:inherit;font-size:14px;font-weight:800;cursor:pointer;${(S.vueCpt || "") === v ? "background:#fff;color:#c2334a" : "background:none;color:#fff"}">${n}</button>`).join("")}</div>`;
@@ -1295,7 +1311,7 @@
             S.bo.ok
               ? `<div class="big">${eur(sl)}</div>${parJour(sl, true)}`
               : '<div style="font-size:20px;font-weight:800;margin:8px 0">Touche ici pour indiquer ton solde</div>'
-          }<div class="row" style="margin-top:12px;gap:8px;align-items:stretch">${tuile("Dépensé ce mois-ci", eur(tot), `${nM} dépense${nM > 1 ? "s" : ""}`)}${tuile("Reçu ce mois-ci", eur(vers + recu), sorti ? `${eur(sorti)} renvoyés` : "")}</div><div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}</div>`;
+          }<div class="row" style="margin-top:12px;gap:8px;align-items:stretch">${tuile("Dépensé ce mois-ci", eur(tot), nM || !tot ? `${nM} dépense${nM > 1 ? "s" : ""}` : "carte cadeau")}${tuile("Reçu ce mois-ci", eur(vers + recu), sorti ? `${eur(sorti)} renvoyés` : "")}</div><div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}</div>`;
         }
         function vSuivis() {
           const tous = mois(),
@@ -1340,8 +1356,11 @@
          .map((s) => {
            const all = S.dep.filter((d) => d.suivi === s.id && !d.vir),
              l = k === "projet" ? all : tous.filter((d) => d.suivi === s.id && !d.vir),
-             v = l.reduce((a, d) => a + d.prix, 0);
-           return `<div class="card" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="grow"><div class="nm">${esc(s.nom)}</div><div class="sub">${esc(s.type || "Suivi")} · ${all.filter((d) => !d.remise).length} dépenses${s.fin ? " · fin " + pd(s.fin).toLocaleDateString("fr-FR") : ""}</div></div><div class="amt">${eur(v)}</div><button class="pill" data-m="${esc(s.id)}" aria-label="Gérer" style="min-width:44px;padding:8px 12px">⋯</button></div>${s.budget ? `<div style="background:var(--acc2);border-radius:5px;margin-top:10px"><div class="bar" style="width:${Math.min(100, (v / s.budget) * 100)}%;${v > s.budget ? "background:var(--warn)" : ""}"></div></div><div class="sub" style="margin-top:4px">${eur(v)} sur ${eur(s.budget)} · ${v > s.budget ? "dépassé de " + eur(v - s.budget) : "reste " + eur(s.budget - v)}</div>` : ""}</div>`;
+             v = l.reduce((a, d) => a + d.prix, 0),
+             // montant du compte choisi en haut ; le total des deux en dessous
+             pc = parts(l),
+             vc = S.vueCpt === "bo" ? pc.bo : pc.cm;
+           return `<div class="card" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="grow"><div class="nm">${esc(s.nom)}</div><div class="sub">${esc(s.type || "Suivi")} · ${all.filter((d) => !d.remise).length} dépenses${s.fin ? " · fin " + pd(s.fin).toLocaleDateString("fr-FR") : ""}</div>${pc.a2 || S.vueCpt === "bo" ? `<div class="sub">Les deux comptes : ${eur(v)}</div>` : ""}</div><div style="text-align:right"><div class="amt">${eur(vc)}</div>${pc.a2 || S.vueCpt === "bo" ? `<div class="sub" style="font-size:12px">${S.vueCpt === "bo" ? BO : "Crédit Mutuel"}</div>` : ""}</div><button class="pill" data-m="${esc(s.id)}" aria-label="Gérer" style="min-width:44px;padding:8px 12px">⋯</button></div>${s.budget ? `<div style="background:var(--acc2);border-radius:5px;margin-top:10px"><div class="bar" style="width:${Math.min(100, (v / s.budget) * 100)}%;${v > s.budget ? "background:var(--warn)" : ""}"></div></div><div class="sub" style="margin-top:4px">${eur(v)} sur ${eur(s.budget)} · ${v > s.budget ? "dépassé de " + eur(v - s.budget) : "reste " + eur(s.budget - v)}</div>` : ""}</div>`;
          })
          .join("")
      );
@@ -4432,8 +4451,11 @@
               `<div class="row" style="margin-top:6px"><span class="grow">${a}</span><b class="amt" ${x || ""}>${b}</b></div>`;
             const co = coutCarte(k);
             el.innerHTML =
-              lg(`Carte de ${eur(k.m)}`, eur(co)) +
-              lg(`Reste sur ${cpt() ? BO : "Crédit Mutuel"}`, eur(tot() - k.m)) +
+              lg(
+                `Carte de ${eur(k.m)} · ${k.src === "deja" ? "déjà notée" : k.src ? BO : "Crédit Mutuel"}`,
+                eur(co),
+              ) +
+              lg(`Reste · ${cpt() ? BO : "Crédit Mutuel"}`, eur(tot() - k.m)) +
               lg("<b>Prix réel payé</b>", eur(tot() - k.m + co), 'style="font-size:20px"') +
               `<div class="sub" style="color:#0fa57c;font-weight:700;margin-top:4px">${eur(k.m - co)} économisés${k.src === "deja" ? ` · seul le reste (${eur(tot() - k.m)}) est ajouté à tes dépenses` : ""}</div>`;
           };
@@ -5013,7 +5035,7 @@
           const dt = pd(t.date);
           const cats = [...new Set(items.map((d) => d.cat))].slice(0, 4);
           return `<div class="it" data-tk="${esc(t.id)}" style="cursor:pointer"><span class="ic" style="background:linear-gradient(135deg,var(--g1),var(--g2));color:#fff"><svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC.receipt}</svg></span>
- <div class="grow"><div class="nm">${esc(t.mag || "Ticket")}<span class="tag">${items.filter((d) => !d.remise).length} art.</span></div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString("fr-FR", { month: "short" })} · ${cats.map(esc).join(", ")}</div></div><div class="amt">${eur(tot)}</div></div>`;
+ <div class="grow"><div class="nm">${esc(t.mag || "Ticket")}<span class="tag">${items.filter((d) => !d.remise).length} art.</span></div><div class="sub">${dt.getDate()} ${dt.toLocaleDateString("fr-FR", { month: "short" })} · ${cats.map(esc).join(", ")}</div>${partsTxt(items) ? `<div class="sub">${partsTxt(items)}</div>` : ""}</div><div class="amt">${eur(tot)}</div></div>`;
         }
         // Modifie un ticket enregistré : rien ne change tant qu'on n'enregistre pas
         function editTicket(id) {
@@ -5230,7 +5252,7 @@
             (a, r) => a + r.montant,
             0,
           );
-          open(`<div class="hero" style="margin-bottom:6px"><div class="muted" style="font-weight:700">${pd(t.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</div><div style="font-size:22px;font-weight:800">${esc(t.mag || "Ticket")}</div><div class="big" style="font-size:44px">${eur(items.reduce((a, d) => a + d.prix, 0))}</div><div class="sub">${items.filter((d) => !d.remise).length} articles${rem ? " · " + eur(rem) + " de remises" : ""}</div></div>
+          open(`<div class="hero" style="margin-bottom:6px"><div class="muted" style="font-weight:700">${pd(t.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</div><div style="font-size:22px;font-weight:800">${esc(t.mag || "Ticket")}</div><div class="big" style="font-size:44px">${eur(items.reduce((a, d) => a + d.prix, 0))}</div><div class="sub">${items.filter((d) => !d.remise).length} articles${rem ? " · " + eur(rem) + " de remises" : ""}</div>${partsTxt(items) ? `<div style="margin-top:6px;font-weight:700">${partsTxt(items)}</div>` : ""}</div>
  ${infoHtml(t.info)}<div class="card" style="margin:12px 0"><b>Articles</b>${items.map(item).join("") || '<p class="muted">Aucun article.</p>'}</div>
  <button class="btn" id="tke">Modifier ce ticket</button><button class="btn alt" id="tkx" style="color:var(--warn)">Supprimer ce ticket</button><button class="btn alt" id="tkc">Fermer</button>`);
           sb.querySelectorAll("[data-e]").forEach(
