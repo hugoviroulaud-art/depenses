@@ -987,6 +987,58 @@
             ...(l[0].cpt ? { cpt: l[0].cpt } : {}),
           };
         }
+        const r2 = (v) => Math.round(v * 100) / 100;
+        const coutCarte = (c) => r2(c.m * (1 - c.pct / 100));
+        // Carte cadeau achetée moins cher (Cash Corner) : la part réglée avec elle
+        // sort du compte du ticket, et son vrai coût sort du compte qui l'a payée.
+        // src : "" compte courant, "bo" Boursorama, "deja" achat déjà noté.
+        function lignesCarte(t, items) {
+          const c = t.info && t.info.carte,
+            l = items.filter((d) => !d.remise);
+          if (!c || !(c.m > 0) || !l.length) return [];
+          const by = {};
+          l.forEach((d) => (by[d.cat] = r2((by[d.cat] || 0) + d.prix)));
+          const cats = Object.keys(by).sort((a, b) => by[b] - by[a]);
+          // la remise du ticket est déjà retirée de la plus grosse catégorie
+          by[cats[0]] = r2(
+            by[cats[0]] +
+              (t.info.remises || []).reduce((a, x) => a + x.montant, 0),
+          );
+          const cpt = l[0].cpt || "",
+            out = [];
+          const ligne = (nom, prix, cat, cp) =>
+            out.push({
+              id: "cc" + out.length + "-" + t.id,
+              ts: l[0].ts,
+              nom,
+              prix: r2(prix),
+              qte: 1,
+              date: t.date,
+              cat,
+              suivi: l[0].suivi,
+              mag: t.mag || "",
+              ticket: t.id,
+              remise: 1,
+              ...(cp ? { cpt: cp } : {}),
+            });
+          const pc = c.pct.toLocaleString("fr-FR") + " %";
+          if (c.src === "deja") {
+            // rien de plus à payer : la part se retire catégorie par catégorie
+            let q = c.m;
+            cats.forEach((k, i) => {
+              const v = i === cats.length - 1 ? q : Math.min(q, Math.max(0, by[k]));
+              if (v > 0.004) ligne("Part déjà payée en carte cadeau", -v, k, cpt);
+              q = r2(q - v);
+            });
+          } else if ((c.src || "") === cpt) {
+            if (c.m - coutCarte(c) > 0.004)
+              ligne("Cash Corner " + pc, coutCarte(c) - c.m, cats[0], cpt);
+          } else {
+            ligne("Part payée en carte cadeau", -c.m, cats[0], cpt);
+            ligne(`Carte cadeau ${eur(c.m)} (−${pc})`, coutCarte(c), cats[0], c.src);
+          }
+          return out;
+        }
         function norm_S(o) {
           o.rec = o.rec || [];
           o.rev = o.rev || [];
@@ -2371,7 +2423,7 @@
         const virs = (l, k) =>
           l.filter((x) => x.vir).reduce((a, x) => a + x[k], 0);
         const surBo = (v) =>
-          `<option value="">Compte courant</option><option value="bo" ${v ? "selected" : ""}>${BO}</option>`;
+          `<option value="">Crédit Mutuel (compte courant)</option><option value="bo" ${v ? "selected" : ""}>${BO}</option>`;
         // Solde Boursorama : départ + tout ce qui est noté jusqu'à aujourd'hui
         function boFlux() {
           const ok = (x) => x.date <= today();
@@ -4043,12 +4095,84 @@
           }
         }
 
+        // Dernière réduction utilisée dans ce magasin, sinon la dernière tout court
+        const pctCarte = (mag) => {
+          const l = [...S.tickets].reverse().filter((k) => k.info && k.info.carte);
+          const k = l.find((x) => norm(x.mag || "") === norm(mag || "")) || l[0];
+          return k ? String(k.info.carte.pct).replace(".", ",") : "";
+        };
+        const carteVide = (c) =>
+          c
+            ? { on: true, m: c.m.toFixed(2).replace(".", ","), pct: String(c.pct).replace(".", ","), src: c.src || "" }
+            : { on: false, m: "", pct: "", src: "" };
+        const carteHtml = (c, cpt) =>
+          `<div class="card" style="margin:12px 0"><label class="row" style="margin:0;color:var(--ink);font-size:16px;font-weight:800"><input type="checkbox" id="kO" ${c.on ? "checked" : ""} style="width:24px;flex:none;box-shadow:none"><span class="grow">Carte cadeau (Cash Corner)</span></label>${
+            c.on
+              ? `<div class="grid3" style="grid-template-columns:1fr 1fr"><div><label>Réglé avec la carte (€)</label><input id="kM" inputmode="decimal" placeholder="20,00" value="${esc(c.m)}"></div><div><label>Réduction (%)</label><input id="kP" inputmode="decimal" placeholder="4" value="${esc(c.pct)}"></div></div><label>Carte achetée avec</label><select id="kS">${[["", "Crédit Mutuel (compte courant)"], ["bo", BO], ["deja", "Déjà notée dans mes dépenses"]].map(([v, n]) => `<option value="${v}" ${v === c.src ? "selected" : ""}>${n}</option>`).join("")}</select><label>Reste payé avec</label><select id="kR">${surBo(cpt)}</select><div id="kI" style="margin-top:12px"></div>`
+              : '<p class="muted" style="margin:4px 0 0">Coche si une partie est réglée avec une carte cadeau achetée moins cher.</p>'
+          }</div>`;
+        // Renvoie la carte saisie, null si aucune, ou un message d'erreur
+        const lireCarte = (c, tot) => {
+          if (!c.on) return null;
+          const m = r2(num(c.m) || 0),
+            pct = num(c.pct) || 0;
+          if (!(m > 0)) return "Indique le montant réglé avec la carte cadeau";
+          if (m > tot + 0.004)
+            return `Le ticket fait ${eur(tot)} : mets seulement la part réglée avec la carte`;
+          if (pct < 0 || pct > 50)
+            return "Indique la réduction, par exemple 4 (et pas 96)";
+          return { m, pct, src: c.src };
+        };
+        function carteLier(c, cpt, tot, setCpt, redraw, maj, mag) {
+          const $ = (x) => document.getElementById(x);
+          $("kO").onchange = (e) => {
+            c.on = e.target.checked;
+            if (c.on && !c.pct) c.pct = pctCarte(mag());
+            redraw();
+          };
+          if (!c.on) return () => {};
+          const info = () => {
+            const k = lireCarte(c, tot()),
+              el = $("kI");
+            if (!k || typeof k === "string") {
+              el.innerHTML = `<div class="sub">${c.m ? esc(k || "") : ""}</div>`;
+              return;
+            }
+            const lg = (a, b, x) =>
+              `<div class="row" style="margin-top:6px"><span class="grow">${a}</span><b class="amt" ${x || ""}>${b}</b></div>`;
+            const co = coutCarte(k);
+            el.innerHTML =
+              lg(`Carte de ${eur(k.m)}`, eur(co)) +
+              lg(`Reste sur ${cpt() ? BO : "Crédit Mutuel"}`, eur(tot() - k.m)) +
+              lg("<b>Prix réel payé</b>", eur(tot() - k.m + co), 'style="font-size:20px"') +
+              `<div class="sub" style="color:#0fa57c;font-weight:700;margin-top:4px">${eur(k.m - co)} économisés${k.src === "deja" ? ` · seul le reste (${eur(tot() - k.m)}) est ajouté à tes dépenses` : ""}</div>`;
+          };
+          $("kM").oninput = (e) => {
+            c.m = e.target.value;
+            maj();
+          };
+          $("kP").oninput = (e) => {
+            c.pct = e.target.value;
+            maj();
+          };
+          $("kS").onchange = (e) => {
+            c.src = e.target.value;
+            maj();
+          };
+          $("kR").onchange = (e) => {
+            setCpt(e.target.value);
+            maj();
+          };
+          return info;
+        }
         const listeMags = () =>
           `<datalist id="mags">${[...new Set([...S.tickets.map((t) => t.mag).filter(Boolean), ...BRANDS.map((b) => b[0])])].map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`;
         function reviewTicket(t, raw) {
           const magLu = t.mag;
           // montants ajoutés (+) ou enlevés (−) à la main avant d'enregistrer
           const adj = [];
+          const carte = carteVide();
+          let carteInfo = () => {};
           const ajuste = () => adj.reduce((a, x) => a + x.m, 0);
           const draw = () => {
             open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" list="mags" placeholder="Nom du magasin" value="${esc(t.mag)}">${listeMags()}</div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div><label>Payé avec</label><select id="tcp">${surBo(t.cpt)}</select>
@@ -4072,7 +4196,7 @@
      (x, i) =>
        `<div class="row" style="margin-top:8px"><span class="grow">${esc(x.nom)}</span><b class="amt" style="color:${x.m < 0 ? "#0fa57c" : "var(--ink)"}">${sgn(x.m)}</b><button type="button" class="pill" data-ax="${i}" aria-label="Retirer cet ajustement" style="padding:6px 11px;color:var(--warn)">✕</button></div>`,
    )
-   .join("")}${adj.length ? '<div class="row" style="margin-top:8px"><b class="grow">Total à enregistrer</b><b class="amt" id="tf" style="font-size:20px"></b></div>' : ""}<p id="tw" class="muted" style="margin:8px 0 0"></p>${t.total ? '<button class="btn alt" id="onlyT" type="button">Enregistrer seulement le total (une ligne)</button>' : ""}</div><div class="card" style="margin:12px 0"><b>Ajuster le montant</b><p class="muted" style="margin:4px 0 0">Ajoute ou enlève une somme au total : pourboire, consigne, part payée par un ami…</p><div class="grid3" style="margin-top:4px"><div><label>Montant (€)</label><input id="am" inputmode="decimal" placeholder="5,00"></div><div style="grid-column:span 2"><label>Motif (facultatif)</label><input id="an" placeholder="Part de Léa"></div></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button type="button" class="btn alt" id="aM">− Enlever</button><button type="button" class="btn alt" id="aP">+ Ajouter</button></div></div><details style="margin-bottom:90px"><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details><div style="position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom));margin:0 -16px -24px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%);z-index:2"><button class="btn" id="ok" style="margin:0;border-radius:999px;font-size:17px;box-shadow:0 12px 28px -8px #ff5a5fcc">✓ Enregistrer · <span id="okn">${t.items.filter((i) => i.on).length}</span> articles · <span id="okt"></span></button></div>`);
+   .join("")}${adj.length ? '<div class="row" style="margin-top:8px"><b class="grow">Total à enregistrer</b><b class="amt" id="tf" style="font-size:20px"></b></div>' : ""}<p id="tw" class="muted" style="margin:8px 0 0"></p>${t.total ? '<button class="btn alt" id="onlyT" type="button">Enregistrer seulement le total (une ligne)</button>' : ""}</div><div class="card" style="margin:12px 0"><b>Ajuster le montant</b><p class="muted" style="margin:4px 0 0">Ajoute ou enlève une somme au total : pourboire, consigne, part payée par un ami…</p><div class="grid3" style="margin-top:4px"><div><label>Montant (€)</label><input id="am" inputmode="decimal" placeholder="5,00"></div><div style="grid-column:span 2"><label>Motif (facultatif)</label><input id="an" placeholder="Part de Léa"></div></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button type="button" class="btn alt" id="aM">− Enlever</button><button type="button" class="btn alt" id="aP">+ Ajouter</button></div></div>${carteHtml(carte, t.cpt)}<details style="margin-bottom:90px"><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details><div style="position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom));margin:0 -16px -24px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%);z-index:2"><button class="btn" id="ok" style="margin:0;border-radius:999px;font-size:17px;box-shadow:0 12px 28px -8px #ff5a5fcc">✓ Enregistrer · <span id="okn">${t.items.filter((i) => i.on).length}</span> articles · <span id="okt"></span></button></div>`);
             const rem = (t.info ? t.info.remises : []).reduce(
               (a, r) => a + r.montant,
               0,
@@ -4085,7 +4209,14 @@
                 t.items.filter((i) => i.on).reduce((a, i) => a + i.prix, 0) +
                 rem;
               document.getElementById("ts").textContent = eur(v);
-              document.getElementById("okt").textContent = eur(v + ajuste());
+              const kc = lireCarte(carte, v + ajuste());
+              // ce qui sera vraiment compté, carte cadeau comprise
+              document.getElementById("okt").textContent = eur(
+                v +
+                  ajuste() -
+                  (kc && kc.m ? kc.m - (kc.src === "deja" ? 0 : coutCarte(kc)) : 0),
+              );
+              carteInfo();
               const tf = document.getElementById("tf");
               if (tf) tf.textContent = eur(v + ajuste());
               const w = document.getElementById("tw");
@@ -4097,7 +4228,6 @@
                     : `<b style="color:#d9573b">Écart de ${eur(d)}</b> : un article a peut-être été mal lu. Corrige-le, ou enregistre seulement le total.`;
               }
             };
-            sum();
             // redessine sans perdre le magasin et la date déjà corrigés
             const redraw = () => {
               t.mag = document.getElementById("tm").value;
@@ -4106,6 +4236,24 @@
               draw();
               sb.scrollTop = y;
             };
+            carteInfo = carteLier(
+              carte,
+              () => t.cpt,
+              () =>
+                r2(
+                  t.items.filter((i) => i.on).reduce((a, i) => a + i.prix, 0) +
+                    rem +
+                    ajuste(),
+                ),
+              (x) => {
+                t.cpt = x;
+                document.getElementById("tcp").value = x;
+              },
+              redraw,
+              sum,
+              () => document.getElementById("tm").value,
+            );
+            sum();
             const ajouter = (signe) => {
               const m = Math.round(Math.abs(num(document.getElementById("am").value) || 0) * 100) / 100;
               if (!m) return toast("Indique un montant", "#ff3b5c");
@@ -4150,8 +4298,12 @@
                 ];
                 redraw();
               };
-            document.getElementById("tcp").onchange = (e) =>
-              (t.cpt = e.target.value);
+            document.getElementById("tcp").onchange = (e) => {
+              t.cpt = e.target.value;
+              const k = document.getElementById("kR");
+              if (k) k.value = t.cpt;
+              sum();
+            };
             sb.querySelectorAll("[data-ck]").forEach(
               (e) =>
                 (e.onchange = () => {
@@ -4179,6 +4331,12 @@
               const sel = t.items.filter((i) => i.on);
               if (sel.reduce((a, i) => a + i.prix, 0) + rem + ajuste() < -0.004)
                 return toast("Tu enlèves plus que le total du ticket", "#ff3b5c");
+              const kc = lireCarte(
+                carte,
+                r2(sel.reduce((a, i) => a + i.prix, 0) + rem + ajuste()),
+              );
+              if (typeof kc === "string") return toast(kc, "#ff3b5c");
+              if (kc) t.info = { ...(t.info || {}), carte: kc };
               // ajouté : une ligne de plus, dans la plus grosse catégorie du ticket ;
               // enlevé : traité comme une remise, donc déduit partout
               const pc = {};
@@ -4221,7 +4379,7 @@
                 date,
                 total:
                   sel.reduce((a, i) => a + i.prix, 0) +
-                  (t.info
+                  (t.info && t.info.remises
                     ? t.info.remises.reduce((a, r) => a + r.montant, 0)
                     : 0),
                 n: sel.length,
@@ -4235,6 +4393,12 @@
                 S.dep.filter((d) => d.ticket === tid),
               );
               if (lr) S.dep.push(lr);
+              S.dep.push(
+                ...lignesCarte(
+                  S.tickets[S.tickets.length - 1],
+                  S.dep.filter((d) => d.ticket === tid),
+                ),
+              );
               save();
               close();
               view = "histo";
@@ -4533,6 +4697,11 @@
           if (i.siret) r.push(["SIRET", esc(i.siret)]);
           if (i.paiement) r.push(["Paiement", esc(i.paiement)]);
           if (i.transaction) r.push(["N° transaction", esc(i.transaction)]);
+          if (i.carte)
+            r.push([
+              "Carte cadeau",
+              `${eur(i.carte.m)} pour ${eur(coutCarte(i.carte))} (−${i.carte.pct.toLocaleString("fr-FR")} %)<br><span class="sub">${i.carte.src === "deja" ? "achat déjà noté à part" : "achetée avec " + (i.carte.src ? BO : "Crédit Mutuel")}</span>`,
+            ]);
           if (i.remises && i.remises.length)
             r.push([
               "Remises & promos",
@@ -4573,6 +4742,7 @@
             rem: rem0 ? rem0.toFixed(2).replace(".", ",") : "",
             items: avant.map((d) => ({ ...d, px: d.prix.toFixed(2).replace(".", ",") })),
           };
+          const carte = carteVide(t.info && t.info.carte);
           const suivi0 = v.suivi;
           const cats = (it) => {
             const l = catsOf(it.suivi).filter((c) => !special(c));
@@ -4600,15 +4770,40 @@
    .join("")}
  <button type="button" class="btn alt" id="ea">+ Ajouter un article</button>
  <label>Remises (€)</label><input id="er" inputmode="decimal" placeholder="0,00" value="${esc(v.rem)}">
+ ${carteHtml(carte, v.cpt)}
  <div class="card row" style="margin:14px 0 90px"><b class="grow">Total du ticket</b><b class="amt" id="et" style="font-size:20px"></b></div>
  <div style="position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom));margin:0 -16px -24px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%);z-index:2;display:flex;gap:10px"><button type="button" class="btn alt" id="ec" style="margin:0;flex:1">Annuler</button><button type="button" class="btn" id="eo" style="margin:0;flex:2">Enregistrer</button></div>`);
             const $ = (x) => document.getElementById(x);
-            const total = () =>
-              ($("et").textContent = eur(
-                v.items.reduce((a, i) => a + num(i.px), 0) - remV(),
-              ));
+            const brut = () =>
+              r2(v.items.reduce((a, i) => a + num(i.px), 0) - remV());
+            let carteInfo = () => {};
+            const total = () => {
+              $("et").textContent = eur(brut());
+              carteInfo();
+            };
+            const redraw = () => {
+              const y = sb.scrollTop;
+              draw();
+              sb.scrollTop = y;
+            };
+            carteInfo = carteLier(
+              carte,
+              () => v.cpt,
+              brut,
+              (x) => {
+                v.cpt = x;
+                $("ecp").value = x;
+              },
+              redraw,
+              total,
+              () => v.mag,
+            );
             total();
-            $("ecp").onchange = (e) => (v.cpt = e.target.value);
+            $("ecp").onchange = (e) => {
+              v.cpt = e.target.value;
+              if ($("kR")) $("kR").value = v.cpt;
+              total();
+            };
             $("em").oninput = (e) => (v.mag = e.target.value);
             $("ed").onchange = (e) => (v.date = e.target.value);
             $("er").oninput = (e) => {
@@ -4684,6 +4879,8 @@
                   "Garde au moins un article, ou supprime le ticket",
                   "#ff3b5c",
                 );
+              const kc = lireCarte(carte, brut());
+              if (typeof kc === "string") return toast(kc, "#ff3b5c");
               const mag = v.mag.trim(),
                 date = v.date || t.date;
               const neufs = l.map(({ px, neuf, choisi, cpt, ...d }) => ({
@@ -4709,8 +4906,17 @@
                   ...(t.info || {}),
                   remises: rm ? [{ label: "Remise", montant: -rm }] : [],
                 };
+              if (kc || (t.info && t.info.carte)) {
+                t.info = { ...(t.info || {}), carte: kc };
+                if (!kc) delete t.info.carte;
+              }
               const lr = ligneRemise(t, neufs);
-              if (lr) autres.splice(autres.indexOf(neufs[neufs.length - 1]) + 1, 0, lr);
+              autres.splice(
+                autres.indexOf(neufs[neufs.length - 1]) + 1,
+                0,
+                ...(lr ? [lr] : []),
+                ...lignesCarte(t, neufs),
+              );
               S.dep = autres;
               t.total =
                 Math.round(
