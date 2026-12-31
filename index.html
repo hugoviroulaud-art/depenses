@@ -4047,6 +4047,9 @@
           `<datalist id="mags">${[...new Set([...S.tickets.map((t) => t.mag).filter(Boolean), ...BRANDS.map((b) => b[0])])].map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`;
         function reviewTicket(t, raw) {
           const magLu = t.mag;
+          // montants ajoutés (+) ou enlevés (−) à la main avant d'enregistrer
+          const adj = [];
+          const ajuste = () => adj.reduce((a, x) => a + x.m, 0);
           const draw = () => {
             open(`<b>Vérifie le ticket</b><div class="grid3"><div style="grid-column:span 2"><label>Magasin</label><input id="tm" list="mags" placeholder="Nom du magasin" value="${esc(t.mag)}">${listeMags()}</div><div><label>Date</label><input id="td" type="date" value="${esc(t.date)}"></div></div><label>Payé avec</label><select id="tcp">${surBo(t.cpt)}</select>
  ${t.items.length ? "" : '<p class="muted">Aucun article reconnu. Essaie une photo plus nette, à plat et bien éclairée.</p>'}
@@ -4064,7 +4067,12 @@
          )}</select></div><input data-p="${i}" value="${it.prix.toFixed(2).replace(".", ",")}" style="width:80px" inputmode="decimal"></div>`,
    )
    .join("")}
- ${infoHtml(t.info)}<div class="card" style="margin:12px 0"><div class="row"><span class="grow">Total lu sur le ticket</span><b class="amt" style="font-size:20px">${t.total ? eur(t.total) : "non trouvé"}</b></div><div class="row" style="margin-top:6px"><span class="grow muted">Articles − remises</span><b class="amt" id="ts"></b></div><p id="tw" class="muted" style="margin:8px 0 0"></p>${t.total ? '<button class="btn alt" id="onlyT" type="button">Enregistrer seulement le total (une ligne)</button>' : ""}</div><details style="margin-bottom:90px"><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details><div style="position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom));margin:0 -16px -24px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%);z-index:2"><button class="btn" id="ok" style="margin:0;border-radius:999px;font-size:17px;box-shadow:0 12px 28px -8px #ff5a5fcc">✓ Enregistrer · <span id="okn">${t.items.filter((i) => i.on).length}</span> articles</button></div>`);
+ ${infoHtml(t.info)}<div class="card" style="margin:12px 0"><div class="row"><span class="grow">Total lu sur le ticket</span><b class="amt" style="font-size:20px">${t.total ? eur(t.total) : "non trouvé"}</b></div><div class="row" style="margin-top:6px"><span class="grow muted">Articles − remises</span><b class="amt" id="ts"></b></div>${adj
+   .map(
+     (x, i) =>
+       `<div class="row" style="margin-top:8px"><span class="grow">${esc(x.nom)}</span><b class="amt" style="color:${x.m < 0 ? "#0fa57c" : "var(--ink)"}">${sgn(x.m)}</b><button type="button" class="pill" data-ax="${i}" aria-label="Retirer cet ajustement" style="padding:6px 11px;color:var(--warn)">✕</button></div>`,
+   )
+   .join("")}${adj.length ? '<div class="row" style="margin-top:8px"><b class="grow">Total à enregistrer</b><b class="amt" id="tf" style="font-size:20px"></b></div>' : ""}<p id="tw" class="muted" style="margin:8px 0 0"></p>${t.total ? '<button class="btn alt" id="onlyT" type="button">Enregistrer seulement le total (une ligne)</button>' : ""}</div><div class="card" style="margin:12px 0"><b>Ajuster le montant</b><p class="muted" style="margin:4px 0 0">Ajoute ou enlève une somme au total : pourboire, consigne, part payée par un ami…</p><div class="grid3" style="margin-top:4px"><div><label>Montant (€)</label><input id="am" inputmode="decimal" placeholder="5,00"></div><div style="grid-column:span 2"><label>Motif (facultatif)</label><input id="an" placeholder="Part de Léa"></div></div><div class="grid3" style="grid-template-columns:1fr 1fr"><button type="button" class="btn alt" id="aM">− Enlever</button><button type="button" class="btn alt" id="aP">+ Ajouter</button></div></div><details style="margin-bottom:90px"><summary class="muted">Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(raw)}</pre></details><div style="position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom));margin:0 -16px -24px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%);z-index:2"><button class="btn" id="ok" style="margin:0;border-radius:999px;font-size:17px;box-shadow:0 12px 28px -8px #ff5a5fcc">✓ Enregistrer · <span id="okn">${t.items.filter((i) => i.on).length}</span> articles · <span id="okt"></span></button></div>`);
             const rem = (t.info ? t.info.remises : []).reduce(
               (a, r) => a + r.montant,
               0,
@@ -4077,6 +4085,9 @@
                 t.items.filter((i) => i.on).reduce((a, i) => a + i.prix, 0) +
                 rem;
               document.getElementById("ts").textContent = eur(v);
+              document.getElementById("okt").textContent = eur(v + ajuste());
+              const tf = document.getElementById("tf");
+              if (tf) tf.textContent = eur(v + ajuste());
               const w = document.getElementById("tw");
               if (t.total) {
                 const d = Math.round((t.total - v) * 100) / 100;
@@ -4087,6 +4098,40 @@
               }
             };
             sum();
+            // redessine sans perdre le magasin et la date déjà corrigés
+            const redraw = () => {
+              t.mag = document.getElementById("tm").value;
+              t.date = document.getElementById("td").value || t.date;
+              const y = sb.scrollTop;
+              draw();
+              sb.scrollTop = y;
+            };
+            const ajouter = (signe) => {
+              const m = Math.round(Math.abs(num(document.getElementById("am").value) || 0) * 100) / 100;
+              if (!m) return toast("Indique un montant", "#ff3b5c");
+              const tot =
+                t.items.filter((i) => i.on).reduce((a, i) => a + i.prix, 0) +
+                rem +
+                ajuste();
+              if (signe < 0 && m > tot + 0.004)
+                return toast(`Le total n'est que de ${eur(tot)}`, "#ff3b5c");
+              adj.push({
+                nom:
+                  document.getElementById("an").value.trim() ||
+                  (signe > 0 ? "Montant ajouté" : "Montant enlevé"),
+                m: signe * m,
+              });
+              redraw();
+            };
+            document.getElementById("aP").onclick = () => ajouter(1);
+            document.getElementById("aM").onclick = () => ajouter(-1);
+            sb.querySelectorAll("[data-ax]").forEach(
+              (e) =>
+                (e.onclick = () => {
+                  adj.splice(+e.dataset.ax, 1);
+                  redraw();
+                }),
+            );
             const oT = document.getElementById("onlyT");
             if (oT)
               oT.onclick = () => {
@@ -4103,7 +4148,7 @@
                     on: true,
                   },
                 ];
-                draw();
+                redraw();
               };
             document.getElementById("tcp").onchange = (e) =>
               (t.cpt = e.target.value);
@@ -4132,6 +4177,26 @@
                 mag = document.getElementById("tm").value.trim(),
                 date = document.getElementById("td").value || today();
               const sel = t.items.filter((i) => i.on);
+              if (sel.reduce((a, i) => a + i.prix, 0) + rem + ajuste() < -0.004)
+                return toast("Tu enlèves plus que le total du ticket", "#ff3b5c");
+              // ajouté : une ligne de plus, dans la plus grosse catégorie du ticket ;
+              // enlevé : traité comme une remise, donc déduit partout
+              const pc = {};
+              sel.forEach((i) => (pc[i.cat] = (pc[i.cat] || 0) + i.prix));
+              const gros =
+                Object.keys(pc).sort((a, b) => pc[b] - pc[a])[0] ||
+                guess(raw, catsOf(S.cur));
+              adj.forEach((x) => {
+                if (x.m > 0)
+                  sel.push({ nom: x.nom, prix: x.m, qte: 1, cat: gros, on: true });
+                else {
+                  t.info = t.info || {};
+                  t.info.remises = [
+                    ...(t.info.remises || []),
+                    { label: x.nom, montant: x.m },
+                  ];
+                }
+              });
               sel.forEach((i) =>
                 S.dep.push({
                   id: uid(),
