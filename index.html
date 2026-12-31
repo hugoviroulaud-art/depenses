@@ -1238,15 +1238,24 @@
           return iso(f) >= today() ? f : le(n.getFullYear(), n.getMonth() + 1);
         }
         // Dépenses déjà prévues entre demain et la date donnée
-        function aVenir(fin) {
+        function aVenir(fin, bo) {
           const t = today(),
             f = iso(fin),
             n = pd(t);
           let a = S.dep
-            .filter((d) => !d.cpt && d.date.slice(0, 7) > t.slice(0, 7) && d.date <= f)
+            .filter((d) =>
+              // le solde Boursorama s'arrête à aujourd'hui, le mois courant non
+              bo
+                ? d.cpt && d.date > t && d.date <= f
+                : !d.cpt && d.date.slice(0, 7) > t.slice(0, 7) && d.date <= f,
+            )
             .reduce((x, d) => x + d.prix, 0);
           S.rec
-            .filter((r) => r.kind !== "rev" && !r.cpt)
+            .filter((r) =>
+              bo
+                ? r.kind === "rev" ? r.vir : r.cpt
+                : r.kind !== "rev" && !r.cpt,
+            )
             .forEach((r) => {
               for (let i = 0; i < 3; i++) {
                 const m = new Date(n.getFullYear(), n.getMonth() + i, 1),
@@ -1259,14 +1268,34 @@
             });
           return a;
         }
-        function parJour(reste) {
+        function parJour(reste, bo) {
           const f = finPaie(),
-            av = aVenir(f),
+            av = aVenir(f, bo),
             dispo = reste - av,
             j = Math.round((f - pd(today())) / 864e5) + 1,
             q = f.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
           const x = av > 0 ? `<br>${eur(av)} de dépenses à venir déjà réservés` : "";
           return `<div class="sub" id="pj" style="margin-top:2px">${dispo >= 0 ? `soit <b style="color:#fff">${eur(Math.floor((dispo / j) * 100) / 100)} par jour</b> jusqu'au ${q}` : `Il manque ${eur(-dispo)} pour tenir jusqu'au ${q}`}${x}</div>`;
+        }
+        // Grande carte de l'accueil : le reste du compte choisi
+        const choixCpt = () =>
+          `<div class="row" role="group" aria-label="Compte affiché" style="gap:4px;background:#0000002e;border-radius:999px;padding:4px;margin-bottom:12px;position:relative;z-index:1">${[["", "Crédit Mutuel"], ["bo", BO]].map(([v, n]) => `<button data-vc="${v}" aria-pressed="${(S.vueCpt || "") === v}" style="flex:1;border:0;border-radius:999px;padding:11px 6px;font:inherit;font-size:14px;font-weight:800;cursor:pointer;${(S.vueCpt || "") === v ? "background:#fff;color:#c2334a" : "background:none;color:#fff"}">${n}</button>`).join("")}</div>`;
+        function heroBo(tous, nd, tuile) {
+          const k = today().slice(0, 7),
+            m = tous.filter((d) => d.cpt),
+            tot = m.reduce((a, d) => a + d.prix, 0),
+            nM = m.filter((d) => !d.remise).length,
+            sl = boSolde();
+          const somme = (l, c) => l.reduce((a, x) => a + x[c], 0),
+            du = (x) => x.date.slice(0, 7) === k && x.date <= today();
+          const vers = somme(S.dep.filter((d) => d.vir && du(d)), "prix"),
+            recu = somme(S.rev.filter((x) => x.cpt && du(x)), "montant"),
+            sorti = somme(S.rev.filter((x) => x.vir && du(x)), "montant");
+          return `<div class="hero" id="goBilan" data-bo="1" style="cursor:pointer">${choixCpt()}<div class="muted" style="font-weight:700">Reste sur ${BO}</div>${
+            S.bo.ok
+              ? `<div class="big">${eur(sl)}</div>${parJour(sl, true)}`
+              : '<div style="font-size:20px;font-weight:800;margin:8px 0">Touche ici pour indiquer ton solde</div>'
+          }<div class="row" style="margin-top:12px;gap:8px;align-items:stretch">${tuile("Dépensé ce mois-ci", eur(tot), `${nM} dépense${nM > 1 ? "s" : ""}`)}${tuile("Reçu ce mois-ci", eur(vers + recu), sorti ? `${eur(sorti)} renvoyés` : "")}</div><div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}</div>`;
         }
         function vSuivis() {
           const tous = mois(),
@@ -1293,11 +1322,11 @@
             mis = det.length ? "dont " + det.join(" et ") : "";
           const tuile = (t, v, x) =>
             `<div style="flex:1;min-width:0;background:#ffffff26;border-radius:14px;padding:8px 12px"><div class="sub">${t}</div><b>${v}</b>${x ? `<div class="sub">${x}</div>` : ""}</div>`;
-          return `<h1>Mes dépenses</h1><div class="hero" id="goBilan" style="cursor:pointer"><div class="muted" style="font-weight:700">${avec ? "Reste à dépenser" : "Dépensé"} · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(avec ? reste : tot)}</div>${avec ? parJour(reste) : ""}${
+          return `<h1>Mes dépenses</h1>${S.vueCpt === "bo" ? heroBo(tous, nd, tuile) : `<div class="hero" id="goBilan" style="cursor:pointer">${choixCpt()}<div class="muted" style="font-weight:700">${avec ? "Reste à dépenser" : "Dépensé"} · ${new Date().toLocaleDateString("fr-FR", { month: "long" })}</div><div class="big">${eur(avec ? reste : tot)}</div>${avec ? parJour(reste) : ""}${
             avec
               ? `<div class="row" style="margin-top:12px;gap:8px;align-items:stretch">${tuile("Déjà dépensé", eur(tot), mis || nbD)}${tuile("Revenus", eur(rv), rep ? `Report ${sgn(rep)}` : "")}</div>`
               : `<div class="sub">${nbD}${mis ? " · " + mis : ""}</div>`
-          }<div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}<div class="row sub"><span>1er ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span><span class="grow" style="text-align:center">aujourd'hui : le ${new Date().getDate()}</span><span>${nd} ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span></div></div>
+          }<div class="sub" style="margin-top:10px;font-weight:700">Dépenses cumulées jour après jour</div>${spark(m, nd)}<div class="row sub"><span>1er ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span><span class="grow" style="text-align:center">aujourd'hui : le ${new Date().getDate()}</span><span>${nd} ${new Date().toLocaleDateString("fr-FR", { month: "short" })}</span></div></div>`}
  ${[
    ["quot", "Au quotidien"],
    ["projet", "Projets"],
@@ -5385,7 +5414,13 @@
             epaForm(S.epa.find((x) => x.id === t.dataset.ep));
             return;
           }
-          if (t.id === "goBo") {
+          if (t.dataset.vc !== undefined) {
+            S.vueCpt = t.dataset.vc;
+            save();
+            render();
+            return;
+          }
+          if (t.id === "goBo" || t.dataset.bo) {
             boPage();
             return;
           }
